@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @main
 struct TapbookApp: App {
@@ -6,6 +7,11 @@ struct TapbookApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        let appearance = UITabBarAppearance()
+        appearance.configureWithOpaqueBackground()
+        appearance.backgroundColor = .black
+        UITabBar.appearance().standardAppearance = appearance
+        UITabBar.appearance().scrollEdgeAppearance = appearance
         let model = AppModel()
         _model = State(initialValue: model)
         TapbookShortcuts.updateAppShortcutParameters()
@@ -35,7 +41,7 @@ struct RootView: View {
             if let loadError = model.loadError, model.activeWallets.isEmpty {
                 VStack(spacing: 12) {
                     Text("Tapbook")
-                        .font(.system(size: 40, weight: .bold, design: .serif))
+                        .font(.system(size: 34, weight: .bold))
                     Text(loadError)
                         .multilineTextAlignment(.center)
                         .foregroundStyle(Theme.secondary)
@@ -45,14 +51,16 @@ struct RootView: View {
                 TabView(selection: $model.tab) {
                     HistoryView()
                         .tag(AppTab.history)
-                        .tabItem { Label("History", systemImage: "clock.arrow.circlepath") }
+                        .tabItem { Label("History", systemImage: "list.bullet") }
                     LogView()
                         .tag(AppTab.log)
-                        .tabItem { Label("Log", systemImage: "plus.circle.fill") }
+                        .tabItem { Label("Tap", systemImage: "circle.circle") }
                     AnalyticsView()
                         .tag(AppTab.analytics)
-                        .tabItem { Label("Analytics", systemImage: "chart.bar.xaxis") }
+                        .tabItem { Label("Analytics", systemImage: "chart.xyaxis.line") }
                 }
+                .toolbarBackground(.visible, for: .tabBar)
+                .toolbarBackground(Theme.background, for: .tabBar)
             }
         }
         .overlay(alignment: .bottom) {

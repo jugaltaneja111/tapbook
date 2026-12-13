@@ -495,6 +495,35 @@ final class TapbookTests: XCTestCase {
         XCTAssertNil(LogLink.parse(URL(string: "https://example.com/log")!))
     }
 
+    func testWholeRupeesDropTrailingZerosAndAZeroPreviousPeriodIsNotAChange() {
+        let whole = MoneyFormat.currency(150, code: "INR", locale: Locale(identifier: "en_IN"))
+        XCTAssertFalse(whole.contains(".00"))
+        XCTAssertTrue(whole.contains("150"))
+        let fraction = MoneyFormat.currency(DecimalCoding.decode("150.50")!, code: "INR", locale: Locale(identifier: "en_IN"))
+        XCTAssertTrue(fraction.contains("50"))
+        XCTAssertEqual(Analytics.compare(current: 150, previous: 0), .noEarlierSpending)
+        guard case let .changed(delta, percent) = Analytics.compare(current: 150, previous: 100) else {
+            return XCTFail("Expected a comparison against last period")
+        }
+        XCTAssertEqual(delta, 50)
+        XCTAssertEqual(percent, 50, accuracy: 0.01)
+    }
+
+    func testWeekAverageDividesByDaysElapsed() {
+        let period = BudgetCycle.weekRange(containing: date(2025, 1, 15), calendar: calendar)
+        let summary = Analytics.summarize(
+            transactions: [transaction(amount: 90, date: date(2025, 1, 13, 10))],
+            budget: nil,
+            period: period,
+            now: date(2025, 1, 15),
+            calendar: calendar
+        )
+        XCTAssertEqual(summary.daysElapsed, 3)
+        XCTAssertEqual(summary.daysInPeriod, 7)
+        XCTAssertEqual(summary.dailyAverage, 30)
+        XCTAssertEqual(summary.projected, 210)
+    }
+
     func testWidgetLoaderReadsTheSameDatabase() throws {
         let store = try makeStore()
         var settings = store.settings()

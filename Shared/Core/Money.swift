@@ -40,6 +40,10 @@ enum MoneyFormat {
         formatter.numberStyle = .currency
         formatter.currencyCode = code
         formatter.locale = locale
+        let scale = fractionDigits(for: code)
+        let whole = amount == MoneyMath.round(amount, scale: 0)
+        formatter.minimumFractionDigits = 0
+        formatter.maximumFractionDigits = whole ? 0 : scale
         return formatter.string(from: amount as NSDecimalNumber) ?? DecimalCoding.encode(amount)
     }
 

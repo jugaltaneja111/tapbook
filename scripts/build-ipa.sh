@@ -11,6 +11,26 @@ if ! command -v xcodegen >/dev/null 2>&1; then
   exit 1
 fi
 
+echo "==> Sign the Log Expense shortcut for one-tap import"
+SIGNED_SHORTCUT="$ROOT/Tapbook/Resources/LogExpense.shortcut"
+mkdir -p "$ROOT/Tapbook/Resources" "$ROOT/build"
+if ! command -v shortcuts >/dev/null 2>&1; then
+  echo "The shortcuts command is not available. macOS runners include it; this build needs it to sign LogExpense.shortcut."
+  exit 1
+fi
+plutil -lint "$ROOT/Shortcuts/LogExpense.shortcut"
+rm -f "$ROOT/build/LogExpense-unsigned.shortcut" "$SIGNED_SHORTCUT"
+plutil -convert binary1 -o "$ROOT/build/LogExpense-unsigned.shortcut" "$ROOT/Shortcuts/LogExpense.shortcut"
+shortcuts sign --mode anyone --input "$ROOT/build/LogExpense-unsigned.shortcut" --output "$SIGNED_SHORTCUT"
+cp "$SIGNED_SHORTCUT" "$ROOT/build/LogExpense.shortcut"
+python3 - "$SIGNED_SHORTCUT" << 'PY'
+import pathlib, sys
+data = pathlib.Path(sys.argv[1]).read_bytes()
+if len(data) < 500:
+    raise SystemExit(f"Signed shortcut is unexpectedly small ({len(data)} bytes)")
+print(f"Signed Log Expense shortcut ({len(data)} bytes), starts with {data[:4]!r}")
+PY
+
 echo "==> Generate the Xcode project"
 xcodegen generate --spec project.yml
 

@@ -130,10 +130,18 @@ struct HistoryView: View {
                 Text(category?.name ?? "Expense")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(Theme.text)
-                Text(subtitle(transaction, wallet: wallet))
-                    .font(.caption)
-                    .foregroundStyle(Theme.secondary)
-                    .lineLimit(1)
+                if !transaction.note.isEmpty {
+                    Text(transaction.note)
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.secondary)
+                        .lineLimit(1)
+                }
+                if let wallet {
+                    Text("\(wallet.emoji) \(wallet.name)")
+                        .font(.caption2)
+                        .foregroundStyle(Theme.tertiary)
+                        .lineLimit(1)
+                }
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 2) {
@@ -161,11 +169,6 @@ struct HistoryView: View {
             .tint(.orange)
         }
         .accessibilityHint("Swipe right to edit, left to delete")
-    }
-
-    private func subtitle(_ transaction: Transaction, wallet: Wallet?) -> String {
-        if !transaction.note.isEmpty { return transaction.note }
-        return wallet.map { "\($0.emoji) \($0.name)" } ?? ""
     }
 
     private func dayTitle(_ day: Date) -> String {

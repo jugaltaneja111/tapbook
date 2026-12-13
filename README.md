@@ -7,7 +7,7 @@ The log screen is the home screen: a wallet pill, a large amount, category chips
 ## Download the app
 
 1. Open the [Releases page](https://github.com/jugaltaneja111/tapbook/releases).
-2. Open the latest release, named **Tapbook 1.0.0**.
+2. Open the latest release, named **Tapbook 1.1.0**.
 3. Under **Assets**, download **Tapbook.ipa**.
 
 That file is not signed with a paid Apple certificate. [Sideloadly](https://sideloadly.io), Feather, ESign, or Flarestore signs it when you install it. You do not need a paid Apple Developer account for Sideloadly.
@@ -79,9 +79,19 @@ Export CSV from Settings for this cycle, last cycle, this year, all time, or a c
 
 **Back up to a file** writes a `.tapbook` JSON archive of wallets, categories, expenses, and settings. Save it in Files or iCloud Drive. **Restore from a file** replaces what is on the phone after you confirm. A file that is not a Tapbook backup is refused and the current expenses stay.
 
+## Add the shortcut in one tap
+
+Tapbook does not ask you to build a shortcut by hand. In Settings, under **Quick launch**, tap **Add Shortcut**. Shortcuts opens a preview. Press **Add Shortcut** there, come back, and tap **I've added it**. Then use the Back Tap, Lock Screen, and Siri rows for the short setup steps.
+
+The shortcut asks “How much?” and opens `tapbook://log?amount=` with that number. It does not use an App Intent, because sideloading rewrites the bundle ID and those actions often never appear. You still choose the category and tap Save in Tapbook.
+
+The signed file is also attached to the GitHub release as **LogExpense.shortcut**. The Add Shortcut button asks Shortcuts to import `https://github.com/jugaltaneja111/tapbook/releases/latest/download/LogExpense.shortcut`. If that preview does not open, the same screen shares the copy stored inside the app. In the share sheet, choose Shortcuts.
+
+A free Apple ID still has to trust the developer before Tapbook opens. The shortcut itself is signed so anyone can add it, without turning on untrusted shortcuts.
+
 ## Back Tap, Siri, and the Lock Screen
 
-Open Tapbook once after installing.
+Open Tapbook once after installing. The Quick launch steps are the ones to follow. The notes below are the same actions if you build a shortcut yourself.
 
 **Siri.** Say “Log expense in Tapbook” or “Add expense in Tapbook”. Siri asks for the amount and category. The wallet and note are optional. The default wallet is used when you skip the wallet. Tapbook writes the expense without coming to the front and refreshes the widgets.
 

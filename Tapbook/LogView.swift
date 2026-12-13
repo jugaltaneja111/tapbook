@@ -18,62 +18,62 @@ struct LogView: View {
     @State private var pickingDate = false
     @State private var keyCount = 0
     @State private var saveCount = 0
+    @State private var notePrompt = false
     @FocusState private var noteFocused: Bool
 
     var body: some View {
         let _ = model.revision
         let digits = MoneyFormat.fractionDigits(for: model.settings.currencyCode)
         VStack(spacing: 0) {
+            HStack {
+                walletMenu
+                Spacer()
+                SettingsGear()
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    HStack {
-                        Text("Tapbook")
-                            .font(.system(size: 22, weight: .bold, design: .serif))
-                        Spacer()
-                        SettingsGear()
-                    }
-                    walletRow
-                    VStack(spacing: 4) {
+                VStack(spacing: 16) {
+                    VStack(spacing: 2) {
                         Text("How much?")
-                            .font(.subheadline.weight(.medium))
+                            .font(.subheadline)
                             .foregroundStyle(Theme.secondary)
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
                             Text(CurrencyCatalog.symbol(for: model.settings.currencyCode))
-                                .font(.system(size: 34, weight: .medium, design: .serif))
+                                .font(.system(size: 40, weight: .bold))
                             Text(amountText)
-                                .font(.system(size: 68, weight: .semibold, design: .serif))
+                                .font(.system(size: 56, weight: .bold))
                                 .contentTransition(.numericText())
-                                .minimumScaleFactor(0.4)
+                                .minimumScaleFactor(0.45)
                                 .lineLimit(1)
                         }
                         .foregroundStyle(isCredit ? Theme.credit : Theme.text)
-                        .frame(maxWidth: .infinity)
                     }
+                    .frame(maxWidth: .infinity)
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel("Amount \(amountText)")
                     categoryRow
-                    TextField("Add a note", text: $noteText)
-                        .focused($noteFocused)
-                        .multilineTextAlignment(.center)
-                        .font(.body)
-                        .foregroundStyle(Theme.text)
-                        .padding(.vertical, 8)
-                    optionRow
+                    dateRow
+                    noteRow
+                    HStack {
+                        Spacer()
+                        creditButton
+                    }
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 16)
                 .padding(.top, 8)
-                .padding(.bottom, 12)
+                .padding(.bottom, 8)
             }
             .scrollDismissesKeyboard(.interactively)
             if !noteFocused {
-                Keypad(fractionDigits: digits, keyHeight: 54) { key in
+                Keypad(fractionDigits: digits, keyHeight: 58) { key in
                     amountText = AmountEntry.apply(key, to: amountText, fractionDigits: digits)
                     keyCount += 1
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 10)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
                 saveButton
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, 16)
                     .padding(.bottom, 8)
             }
         }
@@ -106,35 +106,42 @@ struct LogView: View {
                     }
             }
             .presentationDetents([.medium, .large])
+            .preferredColorScheme(.dark)
         }
     }
 
-    private var walletRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(model.activeWallets) { wallet in
-                    let selected = wallet.id == walletID
-                    Button {
-                        walletID = wallet.id
-                        model.selectWallet(wallet.id)
-                    } label: {
-                        HStack(spacing: 6) {
-                            Text(wallet.emoji)
-                            Text(wallet.name)
-                                .font(.system(size: 14, weight: .semibold))
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .foregroundStyle(selected ? Color.black : Theme.text)
-                        .background(selected ? Color.white : Theme.card, in: Capsule())
-                        .overlay(
-                            Capsule().stroke(Color(hex: wallet.colorHex).opacity(selected ? 0 : 0.8), lineWidth: 1)
-                        )
-                    }
-                    .buttonStyle(.plain)
+    private var walletMenu: some View {
+        Menu {
+            ForEach(model.activeWallets) { wallet in
+                Button("\(wallet.emoji)  \(wallet.name)") {
+                    walletID = wallet.id
+                    model.selectWallet(wallet.id)
                 }
             }
+        } label: {
+            HStack(spacing: 4) {
+                Text(selectedWallet.map { "\($0.emoji) \($0.name)" } ?? "Wallet")
+                    .font(.system(size: 13, weight: .semibold))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .bold))
+            }
+            .foregroundStyle(Theme.secondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Theme.card, in: Capsule())
         }
+    }
+
+    private var selectedWallet: Wallet? {
+        model.activeWallets.first { $0.id == walletID }
+    }
+
+    private var selectedCategory: Category? {
+        model.categories.first { $0.id == categoryID }
+    }
+
+    private var needsNote: Bool {
+        selectedCategory?.name.compare("Other", options: .caseInsensitive) == .orderedSame
     }
 
     private var categoryRow: some View {
@@ -145,75 +152,100 @@ struct LogView: View {
                     let color = Color(hex: category.colorHex)
                     Button {
                         categoryID = category.id
+                        if category.name.compare("Other", options: .caseInsensitive) == .orderedSame && noteText.isEmpty {
+                            noteFocused = true
+                        }
                     } label: {
                         HStack(spacing: 6) {
                             Text(category.emoji)
                             Text(category.name)
-                                .font(.system(size: 14, weight: .semibold))
+                                .font(.system(size: 15, weight: .semibold))
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
                         .foregroundStyle(Theme.text)
-                        .background(selected ? color.opacity(0.22) : Theme.card, in: Capsule())
+                        .background(selected ? color.opacity(0.28) : Theme.card, in: Capsule())
                         .overlay(Capsule().stroke(selected ? color : Color.clear, lineWidth: 1.5))
                     }
                     .buttonStyle(.plain)
                 }
             }
+            .padding(.vertical, 2)
         }
     }
 
-    private var optionRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-            dayButton("Today", selected: isToday) { logDay = .today }
-            dayButton("Yesterday", selected: isYesterday) { logDay = .yesterday }
-            dayButton(customTitle, selected: isCustom) {
+    private var dateRow: some View {
+        HStack(spacing: 18) {
+            dateControl("Today", selected: isToday) { logDay = .today }
+            dateControl("Yesterday", selected: isYesterday) { logDay = .yesterday }
+            dateControl(customTitle, selected: isCustom) {
                 if case let .custom(date) = logDay { customDate = date }
                 pickingDate = true
             }
-            Button {
-                isCredit.toggle()
-            } label: {
-                Text("Credit")
-                    .font(.system(size: 14, weight: .bold))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .foregroundStyle(isCredit ? Color.black : Theme.credit)
-                    .background(isCredit ? Theme.credit : Theme.card, in: Capsule())
-            }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(isCredit ? .isSelected : [])
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func dateControl(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 15, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? Theme.text : Theme.secondary)
+                .padding(.horizontal, selected ? 14 : 0)
+                .padding(.vertical, 8)
+                .background(selected ? Theme.raised : Color.clear, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var noteRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            TextField(needsNote ? "What was this?" : "+ add note", text: $noteText)
+                .focused($noteFocused)
+                .font(.system(size: 16))
+                .foregroundStyle(Theme.text)
+            if needsNote && noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(notePrompt ? "Add a short note for Other." : "Other needs a short note, like “Ironing”.")
+                    .font(.caption)
+                    .foregroundStyle(notePrompt ? Theme.accent : Theme.tertiary)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var creditButton: some View {
+        Button {
+            isCredit.toggle()
+        } label: {
+            Text("Credit")
+                .font(.system(size: 15, weight: .semibold))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .foregroundStyle(isCredit ? Color.black : Theme.secondary)
+                .background(isCredit ? Theme.credit : Theme.raised, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isCredit ? .isSelected : [])
     }
 
     private var saveButton: some View {
-        let enabled = AmountEntry.decimal(from: amountText) > 0 && walletID != nil && categoryID != nil
+        let enabled = canSave
         return Button(action: save) {
-            Text(isCredit ? "Save credit" : "Save")
-                .font(.system(size: 18, weight: .bold))
+            Text("Save")
+                .font(.system(size: 17, weight: .semibold))
                 .frame(maxWidth: .infinity)
-                .frame(height: 56)
-                .foregroundStyle(Color.black)
-                .background(Color.white, in: Capsule())
+                .frame(height: 52)
+                .foregroundStyle(enabled ? Color.black : Theme.secondary)
+                .background(enabled ? Color.white : Theme.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(PressStyle())
         .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.35)
     }
 
-    private func dayButton(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 13, weight: .semibold))
-                .lineLimit(1)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .foregroundStyle(selected ? Color.black : Theme.secondary)
-                .background(selected ? Color.white : Theme.card, in: Capsule())
-        }
-        .buttonStyle(.plain)
+    private var canSave: Bool {
+        let amount = AmountEntry.decimal(from: amountText)
+        let note = noteText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return amount > 0 && walletID != nil && categoryID != nil && (!needsNote || !note.isEmpty)
     }
 
     private var isToday: Bool {
@@ -235,7 +267,7 @@ struct LogView: View {
         if case let .custom(date) = logDay {
             return date.formatted(.dateTime.day().month(.abbreviated))
         }
-        return "Pick Date"
+        return "Pick date"
     }
 
     private func prepare() {
@@ -289,6 +321,12 @@ struct LogView: View {
 
     private func save() {
         guard let walletID, let categoryID else { return }
+        let note = noteText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if needsNote && note.isEmpty {
+            notePrompt = true
+            noteFocused = true
+            return
+        }
         let amount = AmountEntry.decimal(from: amountText)
         guard amount > 0 else { return }
         let draft = TransactionDraft(
@@ -296,7 +334,7 @@ struct LogView: View {
             categoryID: categoryID,
             amount: amount,
             isCredit: isCredit,
-            note: noteText,
+            note: note,
             occurredAt: occurredAt(),
             source: TransactionSource.app
         )
@@ -306,6 +344,7 @@ struct LogView: View {
             noteText = ""
             isCredit = false
             logDay = .today
+            notePrompt = false
             noteFocused = false
             saveCount += 1
         } catch {

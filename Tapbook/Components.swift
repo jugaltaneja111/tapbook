@@ -7,11 +7,10 @@ struct SettingsGear: View {
         Button {
             model.showingSettings = true
         } label: {
-            Image(systemName: "gearshape")
+            Image(systemName: "slider.horizontal.3")
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(Theme.text)
-                .frame(width: 40, height: 40)
-                .background(Theme.card, in: Circle())
+                .frame(width: 36, height: 36)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Settings")
@@ -23,10 +22,10 @@ struct ScreenHeader: View {
     var subtitle: String?
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
+        ZStack {
+            VStack(spacing: 2) {
                 Text(title)
-                    .font(.system(size: 34, weight: .bold, design: .serif))
+                    .font(.system(size: 28, weight: .bold))
                     .foregroundStyle(Theme.text)
                 if let subtitle {
                     Text(subtitle)
@@ -34,8 +33,10 @@ struct ScreenHeader: View {
                         .foregroundStyle(Theme.secondary)
                 }
             }
-            Spacer(minLength: 0)
-            SettingsGear()
+            HStack {
+                Spacer()
+                SettingsGear()
+            }
         }
     }
 }
@@ -89,7 +90,7 @@ struct Keypad: View {
                     keyLabel(key)
                         .frame(maxWidth: .infinity)
                         .frame(height: keyHeight)
-                        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .buttonStyle(PressStyle())
                 .disabled(key == .decimal && fractionDigits == 0)
@@ -104,7 +105,7 @@ struct Keypad: View {
         switch key {
         case let .digit(value):
             Text("\(value)")
-                .font(.system(size: 28, weight: .medium, design: .rounded))
+                .font(.system(size: 28, weight: .regular))
                 .foregroundStyle(Theme.text)
         case .decimal:
             Text(".")

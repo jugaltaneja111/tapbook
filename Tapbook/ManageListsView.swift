@@ -275,7 +275,7 @@ private struct WalletEditor: View {
     }
 }
 
-private struct CategoryEditor: View {
+struct CategoryEditor: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var name: String

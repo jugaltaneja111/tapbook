@@ -12,7 +12,7 @@ struct AnalyticsView: View {
     @Environment(AppModel.self) private var model
     @State private var period: AnalyticsPeriod = .month
     @State private var walletID: String?
-    @State private var selectedMonth: String?
+    @State private var selectedMonth: Int?
     @State private var drill: Drill?
 
     var body: some View {
@@ -34,9 +34,9 @@ struct AnalyticsView: View {
             .padding(.bottom, 28)
         }
         .readable(maxWidth: 560)
-        .onChange(of: selectedMonth) { _, name in
-            guard let name, let bar = snapshot.bars.first(where: { $0.name == name }) else { return }
-            drill = Drill(id: bar.name, title: bar.name, range: bar.range, categoryID: nil)
+        .onChange(of: selectedMonth) { _, month in
+            guard let month, let bar = snapshot.bars.first(where: { $0.monthNumber == month }) else { return }
+            drill = Drill(id: "\(bar.id)", title: bar.name, range: bar.range, categoryID: nil)
             selectedMonth = nil
         }
         .sheet(item: $drill) { item in
@@ -73,33 +73,106 @@ struct AnalyticsView: View {
 
     private func summaryGrid(_ snapshot: AnalyticsSnapshot) -> some View {
         let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
-        return LazyVGrid(columns: columns, spacing: 10) {
-            summaryCard(title: "Total spent", value: money(snapshot.spent), detail: nil, progress: nil, over: false)
-            if snapshot.showsBudget, let budget = snapshot.budget, budget > 0 {
-                let progress = Analytics.progress(net: snapshot.spent, budget: budget)
-                summaryCard(
-                    title: "Budget left",
-                    value: money(snapshot.budgetLeft ?? 0),
-                    detail: "of \(money(budget))",
-                    progress: progress.fraction,
-                    over: progress.isOver
-                )
+        let spentTitle = period == .year ? "Spent this year" : (period == .month ? "Spent this month" : "Spent this week")
+        return VStack(alignment: .leading, spacing: 12) {
+            LazyVGrid(columns: columns, spacing: 10) {
+                summaryCard(title: spentTitle, value: money(snapshot.spent), detail: nil, progress: nil, over: false)
+                if period == .month {
+                    budgetCard(snapshot)
+                } else if period == .year, let budget = snapshot.budget, budget > 0 {
+                    let progress = Analytics.progress(net: snapshot.spent, budget: budget)
+                    summaryCard(
+                        title: "Budget left",
+                        value: money(snapshot.budgetLeft ?? 0),
+                        detail: "of \(money(budget))",
+                        progress: progress.fraction,
+                        over: progress.isOver
+                    )
+                } else {
+                    summaryCard(
+                        title: "Daily average",
+                        value: "\(money(snapshot.dailyAverage))/day",
+                        detail: "\(snapshotDays(snapshot)) days in",
+                        progress: nil,
+                        over: false
+                    )
+                }
             }
-            summaryCard(title: "Daily average", value: money(snapshot.dailyAverage), detail: nil, progress: nil, over: false)
-            if snapshot.showsProjection {
-                summaryCard(title: period == .year ? "Year-end projection" : "Month-end projection", value: money(snapshot.projected), detail: nil, progress: nil, over: false)
-            }
-            if let previous = snapshot.previousSpent {
-                let delta = snapshot.spent - previous
+            paceLine(snapshot)
+            comparisonCard(snapshot)
+            if period == .year {
                 summaryCard(
-                    title: snapshot.comparisonTitle,
-                    value: money(delta),
-                    detail: "was \(money(previous))",
+                    title: "Year-end projection",
+                    value: money(snapshot.projected),
+                    detail: nil,
                     progress: nil,
-                    over: delta > 0
+                    over: false
                 )
             }
         }
+    }
+
+    private func budgetCard(_ snapshot: AnalyticsSnapshot) -> some View {
+        let value = snapshot.budget == nil ? "—" : money(snapshot.budgetLeft ?? 0)
+        let progress = Analytics.progress(net: snapshot.spent, budget: snapshot.budget)
+        return summaryCard(
+            title: "Budget left",
+            value: value,
+            detail: snapshot.budget.map { "of \(money($0))" },
+            progress: snapshot.budget == nil ? nil : progress.fraction,
+            over: progress.isOver
+        )
+    }
+
+    private func paceLine(_ snapshot: AnalyticsSnapshot) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("On pace for \(money(snapshot.projected))")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Theme.pace)
+            Text("\(money(snapshot.dailyAverage))/day average")
+                .font(.subheadline)
+                .foregroundStyle(Theme.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func comparisonCard(_ snapshot: AnalyticsSnapshot) -> some View {
+        let previous = snapshot.previousSpent ?? 0
+        switch Analytics.compare(current: snapshot.spent, previous: previous) {
+        case .noEarlierSpending:
+            VStack(alignment: .leading, spacing: 4) {
+                Text(snapshot.comparisonTitle)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.secondary)
+                Text(emptyComparison)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .tapbookCard()
+        case let .changed(delta, percent):
+            summaryCard(
+                title: snapshot.comparisonTitle,
+                value: String(format: "%+.0f%%", percent),
+                detail: "\(money(delta)) · was \(money(previous))",
+                progress: nil,
+                over: delta > 0
+            )
+        }
+    }
+
+    private var emptyComparison: String {
+        switch period {
+        case .week: return "No spending last week"
+        case .month: return "No spending last cycle"
+        case .year: return "No spending last year"
+        }
+    }
+
+    private func snapshotDays(_ snapshot: AnalyticsSnapshot) -> Int {
+        let calendar = Calendars.expense()
+        return snapshot.range.elapsedDays(now: Date(), calendar: calendar)
     }
 
     private func summaryCard(title: String, value: String, detail: String?, progress: Double?, over: Bool) -> some View {
@@ -108,13 +181,13 @@ struct AnalyticsView: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Theme.secondary)
             Text(value)
-                .font(.system(size: 22, weight: .bold, design: .serif))
+                .font(.system(size: 28, weight: .bold))
                 .foregroundStyle(over ? Theme.accent : Theme.text)
-                .minimumScaleFactor(0.6)
+                .minimumScaleFactor(0.5)
                 .lineLimit(1)
             if let detail {
                 Text(detail)
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(Theme.tertiary)
             }
             if let progress {
@@ -122,33 +195,45 @@ struct AnalyticsView: View {
                     ZStack(alignment: .leading) {
                         Capsule().fill(Color.white.opacity(0.08))
                         Capsule()
-                            .fill(over ? Theme.accent : Theme.credit)
+                            .fill(over ? Theme.accent : Theme.pace)
                             .frame(width: proxy.size.width * progress)
                     }
                 }
                 .frame(height: 6)
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 96, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 92, alignment: .leading)
         .tapbookCard()
     }
 
     private func yearChart(_ snapshot: AnalyticsSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("By month")
-                .font(.headline)
+            Text("Monthly totals · Tap a month")
+                .font(.subheadline)
+                .foregroundStyle(Theme.secondary)
             Chart(snapshot.bars) { bar in
                 BarMark(
-                    x: .value("Month", bar.name),
-                    y: .value("Spent", bar.netDouble)
+                    x: .value("Month", bar.monthNumber),
+                    y: .value("Spent", max(bar.netDouble, 0))
                 )
-                .foregroundStyle(Theme.accent)
-                .cornerRadius(5)
+                .foregroundStyle(Theme.pace)
+                .cornerRadius(4)
             }
-            .chartXAxis(.hidden)
+            .chartXScale(domain: 1...12)
             .chartYAxis(.hidden)
+            .chartXAxis {
+                AxisMarks(values: Array(1...12)) { value in
+                    AxisValueLabel {
+                        if let month = value.as(Int.self), snapshot.bars.indices.contains(month - 1) {
+                            Text(snapshot.bars[month - 1].label)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(Theme.secondary)
+                        }
+                    }
+                }
+            }
             .chartXSelection(value: $selectedMonth)
-            .frame(height: 180)
+            .frame(height: 160)
             VStack(spacing: 0) {
                 ForEach(snapshot.bars) { bar in
                     Button {

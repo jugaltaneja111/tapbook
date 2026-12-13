@@ -89,6 +89,7 @@ struct AppSettings: Equatable, Hashable {
     var budgetScope: BudgetScope
     var lastWalletID: String?
     var updatedAt: Date
+    var shortcutInstalled: Bool
 
     static let fresh = AppSettings(
         currencyCode: "INR",
@@ -96,7 +97,8 @@ struct AppSettings: Equatable, Hashable {
         cycleStartDay: 1,
         budgetScope: .overall,
         lastWalletID: nil,
-        updatedAt: Date(timeIntervalSince1970: 0)
+        updatedAt: Date(timeIntervalSince1970: 0),
+        shortcutInstalled: false
     )
 
     func normalized() -> AppSettings {
@@ -342,6 +344,7 @@ private struct CodableSettings: Codable {
     var budgetScope: String
     var lastWalletID: String?
     var updatedAt: Date
+    var shortcutInstalled: Bool
 
     init(_ settings: AppSettings) {
         currencyCode = settings.currencyCode
@@ -350,6 +353,29 @@ private struct CodableSettings: Codable {
         budgetScope = settings.budgetScope.rawValue
         lastWalletID = settings.lastWalletID
         updatedAt = settings.updatedAt
+        shortcutInstalled = settings.shortcutInstalled
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        currencyCode = try container.decode(String.self, forKey: .currencyCode)
+        monthlyBudget = try container.decodeIfPresent(String.self, forKey: .monthlyBudget)
+        cycleStartDay = try container.decode(Int.self, forKey: .cycleStartDay)
+        budgetScope = try container.decode(String.self, forKey: .budgetScope)
+        lastWalletID = try container.decodeIfPresent(String.self, forKey: .lastWalletID)
+        updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+        shortcutInstalled = try container.decodeIfPresent(Bool.self, forKey: .shortcutInstalled) ?? false
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(currencyCode, forKey: .currencyCode)
+        try container.encodeIfPresent(monthlyBudget, forKey: .monthlyBudget)
+        try container.encode(cycleStartDay, forKey: .cycleStartDay)
+        try container.encode(budgetScope, forKey: .budgetScope)
+        try container.encodeIfPresent(lastWalletID, forKey: .lastWalletID)
+        try container.encode(updatedAt, forKey: .updatedAt)
+        try container.encode(shortcutInstalled, forKey: .shortcutInstalled)
     }
 
     var model: AppSettings {
@@ -359,8 +385,13 @@ private struct CodableSettings: Codable {
             cycleStartDay: cycleStartDay,
             budgetScope: BudgetScope(rawValue: budgetScope) ?? .overall,
             lastWalletID: lastWalletID,
-            updatedAt: updatedAt
+            updatedAt: updatedAt,
+            shortcutInstalled: shortcutInstalled
         ).normalized()
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case currencyCode, monthlyBudget, cycleStartDay, budgetScope, lastWalletID, updatedAt, shortcutInstalled
     }
 }
 

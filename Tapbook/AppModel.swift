@@ -120,6 +120,12 @@ final class AppModel {
         )
     }
 
+    func markShortcutInstalled() {
+        var next = settings
+        next.shortcutInstalled = true
+        save(settings: next)
+    }
+
     func selectWallet(_ id: String) {
         var next = settings
         next.lastWalletID = id
