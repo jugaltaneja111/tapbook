@@ -1,0 +1,58 @@
+name: Build unsigned IPA
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tapbook-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Test, build, and package the IPA
+        run: bash scripts/build-ipa.sh
+
+      - name: Upload the IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Tapbook-ipa
+          path: Tapbook.ipa
+          if-no-files-found: error
+
+      - name: Publish the GitHub Release
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cat > release-notes.md << 'EOF'
+          # Tapbook 1.0.0
+
+          Unsigned iPhone and iPad app. Sideloadly, Feather, ESign, or Flarestore signs it with your Apple ID.
+
+          Download **Tapbook.ipa** from the assets below. Install steps are in the [README](https://github.com/jugaltaneja111/tapbook/blob/main/README.md).
+
+          1.0.0 is the first release: multiple wallets, a salary-day budget, categories, CSV export, a `.tapbook` backup, Siri / Back Tap logging, and Home Screen and Lock Screen widgets. There is no account and no subscription.
+          EOF
+          if gh release view v1.0.0 >/dev/null 2>&1; then
+            gh release delete v1.0.0 --yes --cleanup-tag
+          fi
+          gh release create v1.0.0 Tapbook.ipa \
+            --target "${GITHUB_SHA}" \
+            --title "Tapbook 1.0.0" \
+            --notes-file release-notes.md
