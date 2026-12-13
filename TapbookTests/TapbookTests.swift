@@ -95,7 +95,7 @@ final class TapbookTests: XCTestCase {
         XCTAssertEqual(stored.walletID, SeedID.bank)
         XCTAssertEqual(stored.note, "refund")
 
-        _ = try store.addTransaction(sample(amount: 8, note: "Nachos 100%", category: SeedID.food, date: when))
+        _ = try store.addTransaction(sample(amount: 8, category: SeedID.food, note: "Nachos 100%", date: when))
         XCTAssertEqual(store.transactions(range: nil, walletID: nil, categoryID: nil, search: "nach").count, 1)
         XCTAssertEqual(store.transactions(range: nil, walletID: nil, categoryID: nil, search: "100%").count, 1)
         XCTAssertEqual(store.transactions(range: nil, walletID: nil, categoryID: nil, search: "FOOD").count, 1)

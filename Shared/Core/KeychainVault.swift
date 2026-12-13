@@ -24,7 +24,7 @@ enum KeychainVault {
             return nil
         }
         let resolved = discoverGroup()
-        cachedGroup = resolved.map(Cache.group) ?? .none
+        cachedGroup = resolved.map(Cache.group) ?? Cache.none
         return resolved
     }
 
