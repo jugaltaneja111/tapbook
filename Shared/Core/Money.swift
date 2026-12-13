@@ -167,23 +167,173 @@ enum CurrencyCatalog {
 
 enum LogLink {
     static func parse(_ url: URL) -> LogSeed? {
+        guard let fields = fields(in: url) else { return nil }
+        return seed(from: fields, categoryName: fields.category, hint: nil)
+    }
+
+    /// Decides whether a log link can be saved immediately or must open the keypad.
+    static func handoff(
+        _ url: URL,
+        categories: [Category],
+        wallets: [Wallet],
+        now: Date = Date(),
+        calendar: Calendar = Calendars.expense()
+    ) -> LogHandoff? {
+        guard let fields = fields(in: url) else { return nil }
+        guard fields.specifiesCategory, let rawCategory = fields.category, !rawCategory.isEmpty else {
+            return .prefill(seed(from: fields, categoryName: nil, hint: nil))
+        }
+        guard let category = matchCategory(rawCategory, in: categories) else {
+            var prefilled = seed(from: fields, categoryName: nil, hint: "No category named \(normalizedName(rawCategory)).")
+            prefilled.category = nil
+            return .prefill(prefilled)
+        }
+        let note = fields.note ?? ""
+        let needsNote = category.name.compare("Other", options: .caseInsensitive) == .orderedSame
+        guard let amount = fields.amount, amount > 0 else {
+            return .prefill(seed(from: fields, categoryName: category.name, hint: "Enter an amount."))
+        }
+        guard !needsNote || !note.isEmpty else {
+            return .prefill(seed(from: fields, categoryName: category.name, hint: "Add a short note for Other."))
+        }
+        let wallet = matchWallet(fields.wallet, in: wallets) ?? defaultWallet(in: wallets)
+        guard let wallet else {
+            return .prefill(seed(from: fields, categoryName: category.name, hint: "Add a wallet first."))
+        }
+        let draft = TransactionDraft(
+            walletID: wallet.id,
+            categoryID: category.id,
+            amount: amount,
+            isCredit: fields.isCredit == true,
+            note: note,
+            occurredAt: occurredAt(day: fields.day, now: now, calendar: calendar),
+            source: "shortcut"
+        )
+        return .save(draft)
+    }
+
+    static func parseAmount(_ raw: String) -> Decimal? {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        text = text.replacingOccurrences(of: "\u{00a0}", with: "")
+        text = text.replacingOccurrences(of: " ", with: "")
+        let allowed = text.filter { $0.isNumber || $0 == "." || $0 == "," || $0 == "-" }
+        guard allowed.contains(where: \.isNumber) else { return nil }
+        let normalized = normalizeSeparators(allowed)
+        return DecimalCoding.decode(normalized)
+    }
+
+    static func normalizedName(_ raw: String) -> String {
+        var text = raw.replacingOccurrences(of: "+", with: " ")
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        while let first = text.first, !first.isLetter, !first.isNumber {
+            text.removeFirst()
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private struct Fields {
+        var amountText: String?
+        var amount: Decimal?
+        var category: String?
+        var specifiesCategory: Bool
+        var note: String?
+        var wallet: String?
+        var day: String?
+        var isCredit: Bool?
+    }
+
+    private static func fields(in url: URL) -> Fields? {
         guard url.scheme?.lowercased() == "tapbook" else { return nil }
         let host = url.host?.lowercased() ?? ""
         let path = url.path.lowercased()
-        let isLog = host == "log" || path == "/log" || path == "log"
-        guard isLog else { return nil }
+        guard host == "log" || path == "/log" || path == "log" else { return nil }
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         func value(_ name: String) -> String? {
-            items.first { $0.name.lowercased() == name }?.value
+            guard let raw = items.first(where: { $0.name.lowercased() == name })?.value else { return nil }
+            let decoded = raw.removingPercentEncoding ?? raw
+            return decoded.replacingOccurrences(of: "+", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
         }
+        let amountRaw = value("amount")
+        let amount = amountRaw.flatMap(parseAmount)
+        let amountText = amount.map { DecimalCoding.encode($0) } ?? amountRaw
         let creditRaw = value("credit")?.lowercased()
-        let credit = creditRaw == "1" || creditRaw == "true" || creditRaw == "yes"
-        return LogSeed(
-            amountText: value("amount"),
+        let dayRaw = value("date")?.lowercased()
+        let day = (dayRaw == "today" || dayRaw == "yesterday") ? dayRaw : nil
+        let category = value("category")
+        return Fields(
+            amountText: amountText,
+            amount: amount,
+            category: category,
+            specifiesCategory: category != nil,
             note: value("note"),
-            isCredit: creditRaw == nil ? nil : credit,
-            category: value("category"),
-            wallet: value("wallet")
+            wallet: value("wallet"),
+            day: day,
+            isCredit: creditRaw == nil ? nil : (creditRaw == "1" || creditRaw == "true" || creditRaw == "yes")
         )
+    }
+
+    private static func seed(from fields: Fields, categoryName: String?, hint: String?) -> LogSeed {
+        LogSeed(
+            amountText: fields.amountText,
+            note: fields.note,
+            isCredit: fields.isCredit,
+            category: categoryName ?? (fields.specifiesCategory ? nil : fields.category),
+            wallet: fields.wallet,
+            day: fields.day,
+            hint: hint
+        )
+    }
+
+    static func matchCategory(_ raw: String, in categories: [Category]) -> Category? {
+        let wanted = normalizedName(raw)
+        guard !wanted.isEmpty else { return nil }
+        return categories.first { category in
+            same(category.name, wanted) || same(normalizedName("\(category.emoji) \(category.name)"), wanted) || same("\(category.emoji) \(category.name)", raw.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+    }
+
+    private static func matchWallet(_ raw: String?, in wallets: [Wallet]) -> Wallet? {
+        guard let raw else { return nil }
+        let wanted = normalizedName(raw)
+        guard !wanted.isEmpty else { return nil }
+        return wallets.first { wallet in
+            !wallet.isArchived && (same(wallet.name, wanted) || same("\(wallet.emoji) \(wallet.name)", raw.trimmingCharacters(in: .whitespacesAndNewlines)))
+        }
+    }
+
+    private static func defaultWallet(in wallets: [Wallet]) -> Wallet? {
+        let active = wallets.filter { !$0.isArchived }
+        return active.first(where: \.isDefault) ?? active.first
+    }
+
+    private static func same(_ lhs: String, _ rhs: String) -> Bool {
+        lhs.compare(rhs, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+    }
+
+    private static func occurredAt(day: String?, now: Date, calendar: Calendar) -> Date {
+        guard day == "yesterday" else { return now }
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: now) ?? now
+        return BudgetCycle.noon(on: yesterday, calendar: calendar)
+    }
+
+    private static func normalizeSeparators(_ text: String) -> String {
+        let hasDot = text.contains(".")
+        let hasComma = text.contains(",")
+        if hasDot && hasComma {
+            let dot = text.lastIndex(of: ".")!
+            let comma = text.lastIndex(of: ",")!
+            if comma > dot {
+                return text.replacingOccurrences(of: ".", with: "").replacingOccurrences(of: ",", with: ".")
+            }
+            return text.replacingOccurrences(of: ",", with: "")
+        }
+        if hasComma {
+            let parts = text.split(separator: ",", omittingEmptySubsequences: false)
+            if parts.count == 2, let fraction = parts.last, (1...2).contains(fraction.count), fraction.allSatisfy(\.isNumber) {
+                return parts[0] + "." + fraction
+            }
+            return text.replacingOccurrences(of: ",", with: "")
+        }
+        return text
     }
 }

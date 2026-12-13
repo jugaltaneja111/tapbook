@@ -495,6 +495,76 @@ final class TapbookTests: XCTestCase {
         XCTAssertNil(LogLink.parse(URL(string: "https://example.com/log")!))
     }
 
+    func testShortcutURLParsesAmountsCategoriesNotesAndSavesOnlyWhenComplete() {
+        XCTAssertEqual(LogLink.parseAmount("150"), Optional(Decimal(150)))
+        XCTAssertEqual(LogLink.parseAmount("150.5"), DecimalCoding.decode("150.5"))
+        XCTAssertEqual(LogLink.parseAmount("150,5"), DecimalCoding.decode("150.5"))
+        XCTAssertEqual(LogLink.parseAmount("1,500"), Optional(Decimal(1500)))
+        XCTAssertEqual(LogLink.parseAmount("1.234,50"), DecimalCoding.decode("1234.50"))
+        XCTAssertNil(LogLink.parseAmount("nope"))
+
+        let food = Category(id: "food", name: "Food", emoji: "🍔", colorHex: "FF5A36", sortOrder: 0, createdAt: Date(timeIntervalSince1970: 0))
+        let other = Category(id: "other", name: "Other", emoji: "✨", colorHex: "8E8E93", sortOrder: 1, createdAt: Date(timeIntervalSince1970: 0))
+        let cash = Wallet(id: "cash", name: "Cash", emoji: "💵", colorHex: "34C759", sortOrder: 0, isArchived: false, isDefault: true, budgetAmount: nil, createdAt: Date(timeIntervalSince1970: 0))
+        let bank = Wallet(id: "bank", name: "Bank / UPI", emoji: "🏦", colorHex: "4C8DFF", sortOrder: 1, isArchived: false, isDefault: false, budgetAmount: nil, createdAt: Date(timeIntervalSince1970: 0))
+        let categories = [food, other]
+        let wallets = [cash, bank]
+
+        let plusNote = URL(string: "tapbook://log?amount=150&category=%F0%9F%8D%94%20Food&note=hello+world&wallet=bank%20/%20upi&date=yesterday")!
+        let parsed = LogLink.parse(plusNote)
+        XCTAssertEqual(parsed?.amountText, "150")
+        XCTAssertEqual(parsed?.note, "hello world")
+        XCTAssertEqual(parsed?.category, "🍔 Food")
+        XCTAssertEqual(parsed?.day, "yesterday")
+
+        guard case let .save(draft) = LogLink.handoff(plusNote, categories: categories, wallets: wallets) else {
+            return XCTFail("A complete link should save")
+        }
+        XCTAssertEqual(draft.amount, 150)
+        XCTAssertEqual(draft.categoryID, "food")
+        XCTAssertEqual(draft.walletID, "bank")
+        XCTAssertEqual(draft.note, "hello world")
+        XCTAssertEqual(draft.source, "shortcut")
+
+        let amountOnly = URL(string: "tapbook://log?amount=150")!
+        guard case let .prefill(amountSeed) = LogLink.handoff(amountOnly, categories: categories, wallets: wallets) else {
+            return XCTFail("Amount only should open the keypad")
+        }
+        XCTAssertEqual(amountSeed.amountText, "150")
+        XCTAssertNil(amountSeed.hint)
+        XCTAssertNil(amountSeed.category)
+
+        guard case .prefill = LogLink.handoff(URL(string: "tapbook://log")!, categories: categories, wallets: wallets) else {
+            return XCTFail("A bare log link should open the keypad")
+        }
+
+        let comma = URL(string: "tapbook://log?amount=150,5&category=food")!
+        guard case let .save(commaDraft) = LogLink.handoff(comma, categories: categories, wallets: wallets) else {
+            return XCTFail("A comma amount with a category should save")
+        }
+        XCTAssertEqual(commaDraft.amount, DecimalCoding.decode("150.5") ?? -1)
+        XCTAssertEqual(commaDraft.walletID, "cash")
+
+        let missingNote = URL(string: "tapbook://log?amount=20&category=other")!
+        guard case let .prefill(otherSeed) = LogLink.handoff(missingNote, categories: categories, wallets: wallets) else {
+            return XCTFail("Other without a note should open the keypad")
+        }
+        XCTAssertEqual(otherSeed.category, "Other")
+        XCTAssertEqual(otherSeed.hint, "Add a short note for Other.")
+
+        let unknown = URL(string: "tapbook://log?amount=20&category=Rent")!
+        guard case let .prefill(unknownSeed) = LogLink.handoff(unknown, categories: categories, wallets: wallets) else {
+            return XCTFail("An unknown category should open the keypad")
+        }
+        XCTAssertNil(unknownSeed.category)
+        XCTAssertEqual(unknownSeed.hint, "No category named Rent.")
+
+        let now = Date(timeIntervalSince1970: 1_000)
+        XCTAssertFalse(LogSaveDeduper.accept(key: "same", now: now.addingTimeInterval(1), previousKey: "same", previousAt: now))
+        XCTAssertTrue(LogSaveDeduper.accept(key: "same", now: now.addingTimeInterval(5), previousKey: "same", previousAt: now))
+        XCTAssertTrue(LogSaveDeduper.accept(key: "other", now: now, previousKey: "same", previousAt: now))
+    }
+
     func testWholeRupeesDropTrailingZerosAndAZeroPreviousPeriodIsNotAChange() {
         let whole = MoneyFormat.currency(150, code: "INR", locale: Locale(identifier: "en_IN"))
         XCTAssertFalse(whole.contains(".00"))

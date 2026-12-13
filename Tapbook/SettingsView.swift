@@ -90,7 +90,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Categories")
                 } footer: {
-                    Text("Tap a category to edit, drag to reorder. This order is the chip order on Tap.")
+                    Text("Tap a category to edit, drag to reorder. This order is the chip order on Tap. If you rename or add a category, update the List in the Log Expense shortcut too.")
                 }
                 Section("Quick launch") {
                     QuickLaunchSection()

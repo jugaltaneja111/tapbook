@@ -276,6 +276,23 @@ struct LogSeed: Equatable {
     var isCredit: Bool?
     var category: String?
     var wallet: String?
+    /// `today` or `yesterday` when the link asked for that day.
+    var day: String? = nil
+    /// Shown on the log screen when the link could not be saved on its own.
+    var hint: String? = nil
+}
+
+enum LogHandoff: Equatable {
+    case prefill(LogSeed)
+    case save(TransactionDraft)
+}
+
+enum LogSaveDeduper {
+    /// The same link can arrive twice from `onOpenURL` and a scene refresh. Ignore the second copy.
+    static func accept(key: String, now: Date, previousKey: String?, previousAt: Date?, window: TimeInterval = 4) -> Bool {
+        guard let previousKey, let previousAt, previousKey == key else { return true }
+        return now.timeIntervalSince(previousAt) >= window
+    }
 }
 
 enum ArchiveCoding {

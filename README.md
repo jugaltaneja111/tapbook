@@ -79,15 +79,29 @@ Export CSV from Settings for this cycle, last cycle, this year, all time, or a c
 
 **Back up to a file** writes a `.tapbook` JSON archive of wallets, categories, expenses, and settings. Save it in Files or iCloud Drive. **Restore from a file** replaces what is on the phone after you confirm. A file that is not a Tapbook backup is refused and the current expenses stay.
 
-## Add the shortcut in one tap
+## Log from a shortcut
 
-Tapbook does not ask you to build a shortcut by hand. In Settings, under **Quick launch**, tap **Add Shortcut**. Shortcuts opens a preview. Press **Add Shortcut** there, come back, and tap **I've added it**. Then use the Back Tap, Lock Screen, and Siri rows for the short setup steps.
+Unsigned shortcut files are rejected by Shortcuts, so Tapbook does not import one. Build the shortcut on the iPhone, or open an iCloud link once that link is pasted into `ShortcutLink.iCloudURL`.
 
-The shortcut asks “How much?” and opens `tapbook://log?amount=` with that number. It does not use an App Intent, because sideloading rewrites the bundle ID and those actions often never appear. You still choose the category and tap Save in Tapbook.
+In Settings, **Add Shortcut** opens the iCloud link when that constant is set. Until then it shows these actions, in order:
 
-The signed file is also attached to the GitHub release as **LogExpense.shortcut**. The Add Shortcut button asks Shortcuts to import `https://github.com/jugaltaneja111/tapbook/releases/latest/download/LogExpense.shortcut`. If that preview does not open, the same screen shares the copy stored inside the app. In the share sheet, choose Shortcuts.
+1. Ask for Number, prompt **How much?**
+2. List, containing your category names (the sheet lists the names currently in Tapbook)
+3. Choose from List, prompt **Category**
+4. Ask for Input, type Text, prompt **Note (optional)**
+5. URL Encode the note
+6. URL `tapbook://log?amount=[Provided Input]&category=[Chosen Item]&note=[URL Encoded Text]`
+7. Open URLs
+8. Wait 1 second
+9. Go to Home Screen
 
-A free Apple ID still has to trust the developer before Tapbook opens. The shortcut itself is signed so anyone can add it, without turning on untrusted shortcuts.
+Tapbook saves as soon as that link has an amount and a category it recognises. **Other** still needs a note. If something is missing, the keypad opens with the valid pieces filled in. A plain `tapbook://log` or `tapbook://log?amount=150` only opens the keypad.
+
+Optional query items: `wallet` (matched by name, otherwise the default wallet), `date=today` or `date=yesterday`, and `credit=1`. Amounts can be `150`, `150.5`, or `150,5`.
+
+If you rename or add a category, change the List inside the shortcut to match. The category section in Settings says the same thing.
+
+Then attach the shortcut to Back Tap, the Lock Screen, or Siri using the rows under Quick launch.
 
 ## Back Tap, Siri, and the Lock Screen
 
@@ -103,12 +117,12 @@ Open Tapbook once after installing. The Quick launch steps are the ones to follo
 
 **Widgets.** Touch and hold the Lock Screen or Home Screen and add Tapbook. The Lock Screen circle and rectangle show what is left of the budget, or the cycle spend when no budget is set. The Home Screen widgets show the cycle and a Log button. Tapping one opens `tapbook://log`.
 
-**If Shortcuts never lists Tapbook.** A free Apple ID, or a signer that rewrites the bundle ID, sometimes drops App Shortcuts. Use Open URL instead:
+**If Shortcuts never lists Tapbook’s App Intent.** That is expected after a sideload. Use the shortcut above. It talks to Tapbook with a link:
 
-- `tapbook://log`
-- `tapbook://log?amount=120&note=Coffee`
-- add `&credit=1` for a refund
-- add `&category=Food` or `&wallet=Cash` when the name matches
+- `tapbook://log` opens the keypad
+- `tapbook://log?amount=120` opens the keypad with 120 filled in
+- `tapbook://log?amount=150&category=Food&note=Coffee` saves immediately
+- add `&wallet=Cash`, `&date=yesterday`, or `&credit=1` when you need them
 
 The same Settings page, **Back Tap, Siri & Lock Screen**, repeats these steps on the phone.
 

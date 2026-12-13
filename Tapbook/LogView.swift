@@ -19,6 +19,7 @@ struct LogView: View {
     @State private var keyCount = 0
     @State private var saveCount = 0
     @State private var notePrompt = false
+    @State private var linkHint: String?
     @FocusState private var noteFocused: Bool
 
     var body: some View {
@@ -48,6 +49,12 @@ struct LogView: View {
                                 .lineLimit(1)
                         }
                         .foregroundStyle(isCredit ? Theme.credit : Theme.text)
+                        if let linkHint {
+                            Text(linkHint)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(Theme.accent)
+                                .multilineTextAlignment(.center)
+                        }
                     }
                     .frame(maxWidth: .infinity)
                     .accessibilityElement(children: .combine)
@@ -303,6 +310,12 @@ struct LogView: View {
                 walletID = match.id
             }
         }
+        if seed.day?.lowercased() == "yesterday" {
+            logDay = .yesterday
+        } else if seed.day?.lowercased() == "today" {
+            logDay = .today
+        }
+        linkHint = seed.hint
     }
 
     private func occurredAt() -> Date {

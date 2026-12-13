@@ -1,97 +1,61 @@
 import SwiftUI
 import UIKit
 
-enum ShortcutLaunch {
-    /// Published next to Tapbook.ipa. `releases/latest` updates when 1.1.0 (and later) is published.
-    static let hosted = URL(string: "https://github.com/jugaltaneja111/tapbook/releases/latest/download/LogExpense.shortcut")!
-
-    static func importURL() -> URL? {
-        var components = URLComponents()
-        components.scheme = "shortcuts"
-        components.host = "import-shortcut"
-        components.queryItems = [
-            URLQueryItem(name: "url", value: hosted.absoluteString),
-            URLQueryItem(name: "name", value: "Log Expense"),
-            URLQueryItem(name: "silent", value: "false")
-        ]
-        return components.url
-    }
-
-    static func bundledFile() -> URL? {
-        Bundle.main.url(forResource: "LogExpense", withExtension: "shortcut")
-    }
-
-    /// Opens the Shortcuts import preview. Returns false when Shortcuts cannot take the link.
-    @discardableResult
-    static func openImport() -> Bool {
-        guard let url = importURL(), UIApplication.shared.canOpenURL(url) else { return false }
-        UIApplication.shared.open(url)
-        return true
-    }
+enum ShortcutLink {
+    /// Paste the iCloud shortcut link here when it is ready.
+    /// Example: `static let iCloudURL: URL? = URL(string: "https://www.icloud.com/shortcuts/...")`
+    static let iCloudURL: URL? = nil
 }
 
 struct QuickLaunchSection: View {
     @Environment(AppModel.self) private var model
-    @State private var shareFile: ShareFile?
     @State private var guide: LaunchGuide?
+    @State private var showingSteps = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if !model.settings.shortcutInstalled {
-                Text("Add the shortcut first")
-                    .font(.system(size: 20, weight: .bold))
-                Text("Tap the button, then press Add Shortcut on the preview that opens. The shortcut asks how much and opens Tapbook with that amount filled in.")
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button(action: addShortcut) {
-                    Text("Add Shortcut")
-                        .font(.system(size: 17, weight: .semibold))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 50)
-                        .foregroundStyle(.black)
-                        .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                Button("I've added it") {
-                    model.markShortcutInstalled()
-                }
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Theme.pace)
-                .frame(maxWidth: .infinity)
-                if ShortcutLaunch.bundledFile() != nil {
-                    Button("Share the shortcut file instead") {
-                        if let file = ShortcutLaunch.bundledFile() {
-                            shareFile = ShareFile(url: file)
-                        }
+            VStack(alignment: .leading, spacing: 14) {
+                if !model.settings.shortcutInstalled {
+                    Text("Add the shortcut first")
+                        .font(.system(size: 20, weight: .bold))
+                    Text("The shortcut asks for the amount, category, and an optional note, then Tapbook saves it and the shortcut returns to the Home Screen.")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button(action: addShortcut) {
+                        Text("Add Shortcut")
+                            .font(.system(size: 17, weight: .semibold))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 50)
+                            .foregroundStyle(.black)
+                            .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
-                    .font(.footnote)
-                    .foregroundStyle(Theme.tertiary)
+                    .buttonStyle(.plain)
+                    Button("I've added it") {
+                        model.markShortcutInstalled()
+                    }
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Theme.pace)
                     .frame(maxWidth: .infinity)
+                } else {
+                    Text("Log Expense is ready to attach.")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.secondary)
+                    Button("Add Shortcut again", action: addShortcut)
+                        .font(.subheadline.weight(.semibold))
                 }
-            } else {
-                Text("Log Expense is ready to attach.")
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.secondary)
-                Button("Add Shortcut again", action: addShortcut)
-                    .font(.subheadline.weight(.semibold))
             }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(Theme.pace.opacity(0.85), lineWidth: 1.5)
+            )
+            setupRows
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(Theme.pace.opacity(0.85), lineWidth: 1.5)
-        )
-        setupRows
-        .sheet(item: $shareFile) { file in
-            ShareLink(item: file.url, preview: SharePreview("Log Expense", image: Image(systemName: "square.and.arrow.up"))) {
-                Label("Open in Shortcuts", systemImage: "square.and.arrow.up")
-                    .font(.headline)
-                    .padding()
-            }
-            .presentationDetents([.medium])
+        .sheet(isPresented: $showingSteps) {
+            ShortcutRecipeSheet(categories: model.categories.map(\.name))
         }
         .sheet(item: $guide) { item in
             NavigationStack {
@@ -128,12 +92,71 @@ struct QuickLaunchSection: View {
     }
 
     private func addShortcut() {
-        if ShortcutLaunch.openImport() { return }
-        if let file = ShortcutLaunch.bundledFile() {
-            shareFile = ShareFile(url: file)
+        if let url = ShortcutLink.iCloudURL {
+            UIApplication.shared.open(url)
         } else {
-            model.show(StoreError.invalid("The shortcut file isn’t in this build yet. Update Tapbook from the latest release, then try again."))
+            showingSteps = true
         }
+    }
+}
+
+struct ShortcutRecipeSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    var categories: [String]
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text("Build this in Shortcuts, then tap I've added it. An iCloud link can replace these steps later.")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.secondary)
+                }
+                Section("Actions, in order") {
+                    step(1, "Ask for Number, prompt “How much?”")
+                    step(2, "List, with your category names")
+                    step(3, "Choose from List, prompt “Category”")
+                    step(4, "Ask for Input, type Text, prompt “Note (optional)”")
+                    step(5, "URL Encode the note")
+                    step(6, "URL: tapbook://log?amount=[Provided Input]&category=[Chosen Item]&note=[URL Encoded Text]")
+                    step(7, "Open URLs")
+                    step(8, "Wait 1 second")
+                    step(9, "Go to Home Screen")
+                }
+                Section("Category names to put in the List") {
+                    if categories.isEmpty {
+                        Text("Add a category in Settings first.")
+                    } else {
+                        ForEach(categories, id: \.self) { name in
+                            Text(name)
+                        }
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Theme.background)
+            .navigationTitle("Build the shortcut")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func step(_ number: Int, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text("\(number)")
+                .font(.caption.weight(.bold))
+                .frame(width: 22, height: 22)
+                .background(Theme.raised, in: Circle())
+            Text(text)
+                .foregroundStyle(Theme.text)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .listRowBackground(Theme.card)
     }
 }
 

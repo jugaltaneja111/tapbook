@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 import WidgetKit
 
 enum AppTab: Hashable {
@@ -30,6 +31,8 @@ final class AppModel {
     var logSeedID = UUID()
     var loadError: String?
     private var undoTransaction: Transaction?
+    private var lastAutoSaveKey: String?
+    private var lastAutoSaveAt: Date?
 
     init() {
         let location = StoreLocation.resolve()
@@ -67,10 +70,29 @@ final class AppModel {
     }
 
     func open(_ url: URL) {
-        guard let seed = LogLink.parse(url) else { return }
-        tab = .log
-        logSeed = seed
-        logSeedID = UUID()
+        guard let handoff = LogLink.handoff(url, categories: categories, wallets: allWallets) else { return }
+        switch handoff {
+        case let .prefill(seed):
+            tab = .log
+            logSeed = seed
+            logSeedID = UUID()
+            if let hint = seed.hint {
+                banner = BannerState(message: hint, canUndo: false)
+            }
+        case let .save(draft):
+            let key = url.absoluteString
+            let now = Date()
+            guard LogSaveDeduper.accept(key: key, now: now, previousKey: lastAutoSaveKey, previousAt: lastAutoSaveAt) else { return }
+            do {
+                try add(draft)
+                lastAutoSaveKey = key
+                lastAutoSaveAt = now
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            } catch {
+                show(error)
+                tab = .log
+            }
+        }
     }
 
     func dismissBanner() {
