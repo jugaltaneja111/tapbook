@@ -23,8 +23,14 @@ struct CategoryBreakdown: Equatable, Identifiable {
     var share: Double
 }
 
+enum PeriodComparison: Equatable {
+    case noEarlierSpending
+    case changed(delta: Decimal, percent: Double)
+}
+
 struct CycleBar: Equatable, Identifiable {
     var id: TimeInterval { range.start.timeIntervalSince1970 }
+    var monthNumber: Int
     var label: String
     var name: String
     var range: DateRange
@@ -153,12 +159,21 @@ enum Analytics {
         return cycles.enumerated().map { index, range in
             let net = net(of: transactions.filter { range.contains($0.occurredAt) })
             return CycleBar(
+                monthNumber: index + 1,
                 label: short.indices.contains(index) ? short[index] : "\(index + 1)",
                 name: full.indices.contains(index) ? full[index] : "Month \(index + 1)",
                 range: range,
                 net: net
             )
         }
+    }
+
+    /// A previous period of zero is not a percentage change. The UI says there was no spending then.
+    static func compare(current: Decimal, previous: Decimal) -> PeriodComparison {
+        guard previous > 0 else { return .noEarlierSpending }
+        let delta = current - previous
+        let percent = NSDecimalNumber(decimal: (delta / previous) * 100).doubleValue
+        return .changed(delta: delta, percent: percent)
     }
 
     static func queryWindow(

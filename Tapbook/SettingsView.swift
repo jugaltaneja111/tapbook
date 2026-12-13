@@ -21,6 +21,11 @@ struct SettingsView: View {
     @State private var pendingURL: URL?
     @State private var confirmingRestore = false
     @State private var backupFile: ShareFile?
+    @State private var editingCategory: Category?
+    @State private var creatingCategory = false
+    @State private var deletingCategory: Category?
+    @State private var editingBudget = false
+    @State private var editingCycle = false
 
     var body: some View {
         @Bindable var model = model
@@ -28,31 +33,74 @@ struct SettingsView: View {
             List {
                 Section("Currency") {
                     NavigationLink(value: SettingsRoute.currency) {
-                        LabeledContent("Currency", value: "\(CurrencyCatalog.symbol(for: model.settings.currencyCode)) \(model.settings.currencyCode)")
+                        LabeledContent("Currency") {
+                            Text("\(CurrencyCatalog.symbol(for: model.settings.currencyCode)) \(CurrencyCatalog.name(for: model.settings.currencyCode))")
+                                .foregroundStyle(Theme.secondary)
+                        }
                     }
                 }
                 Section {
-                    TextField("Monthly budget", text: $budgetText)
-                        .keyboardType(.decimalPad)
-                        .onSubmit(saveBudget)
-                    Stepper(value: cycleDay, in: 1...28) {
-                        Text("Cycle starts on day \(model.settings.cycleStartDay)")
+                    Button { editingBudget = true } label: {
+                        labeledRow("Monthly Budget", value: budgetLabel)
+                    }
+                    Button { editingCycle = true } label: {
+                        labeledRow("Cycle starts on", value: ordinal(model.settings.cycleStartDay))
                     }
                     Picker("Budget applies to", selection: scope) {
                         Text("All wallets").tag(BudgetScope.overall)
                         Text("Each wallet").tag(BudgetScope.perWallet)
                     }
-                    Button("Save budget", action: saveBudget)
                 } header: {
                     Text("Budget")
                 } footer: {
-                    Text("This Month, budget left, and the month-end projection follow this start day. Day 28 stays valid in February.")
+                    Text("Budget and monthly totals reset on this day. Day 28 stays valid in February.")
                 }
-                Section("Library") {
-                    NavigationLink("Wallets", value: SettingsRoute.wallets)
-                    NavigationLink("Categories", value: SettingsRoute.categories)
+                Section {
+                    ForEach(model.categories) { category in
+                        HStack(spacing: 12) {
+                            Button { editingCategory = category } label: {
+                                HStack(spacing: 12) {
+                                    Text(category.emoji)
+                                    Text(category.name)
+                                        .foregroundStyle(Theme.text)
+                                    Spacer()
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            Button { deletingCategory = category } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundStyle(Theme.destructive)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Delete \(category.name)")
+                        }
+                    }
+                    .onMove { indices, destination in
+                        var ids = model.categories.map(\.id)
+                        ids.move(fromOffsets: indices, toOffset: destination)
+                        model.reorderCategories(ids)
+                    }
+                    .deleteDisabled(true)
+                    Button { creatingCategory = true } label: {
+                        Text("+ Add Category")
+                            .font(.system(size: 16, weight: .semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                } header: {
+                    Text("Categories")
+                } footer: {
+                    Text("Tap a category to edit, drag to reorder. This order is the chip order on Tap. If you rename or add a category, update the List in the Log Expense shortcut too.")
                 }
-                Section("Export") {
+                Section("Quick launch") {
+                    QuickLaunchSection()
+                }
+                Section("Wallets") {
+                    NavigationLink(value: SettingsRoute.wallets) {
+                        LabeledContent("Wallets", value: "\(model.activeWallets.count)")
+                    }
+                }
+                Section("Backup") {
                     NavigationLink("Export CSV", value: SettingsRoute.export)
                     Button("Back up to a file") { refreshBackup() }
                     if let backupFile {
@@ -61,11 +109,6 @@ struct SettingsView: View {
                         }
                     }
                     Button("Restore from a file") { importing = true }
-                }
-                Section {
-                    NavigationLink("Back Tap, Siri & Lock Screen", value: SettingsRoute.guide)
-                } header: {
-                    Text("Quick log")
                 }
                 Section("About") {
                     LabeledContent("Version", value: versionText)
@@ -97,6 +140,32 @@ struct SettingsView: View {
                 case .guide: SetupGuideView()
                 }
             }
+            .environment(\.editMode, .constant(.active))
+            .sheet(item: $editingCategory) { category in
+                CategoryEditor(category: category).environment(model)
+            }
+            .sheet(isPresented: $creatingCategory) {
+                CategoryEditor(category: nil).environment(model)
+            }
+            .sheet(isPresented: $editingBudget) {
+                budgetSheet
+            }
+            .sheet(isPresented: $editingCycle) {
+                cycleSheet
+            }
+            .confirmationDialog(
+                "Delete \(deletingCategory?.name ?? "this category")?",
+                isPresented: Binding(get: { deletingCategory != nil }, set: { if !$0 { deletingCategory = nil } }),
+                titleVisibility: .visible
+            ) {
+                Button("Delete", role: .destructive) {
+                    if let deletingCategory {
+                        do { try model.deleteCategory(id: deletingCategory.id) } catch { model.show(error) }
+                    }
+                    deletingCategory = nil
+                }
+                Button("Cancel", role: .cancel) { deletingCategory = nil }
+            }
         }
         .preferredColorScheme(.dark)
         .onAppear {
@@ -126,6 +195,75 @@ struct SettingsView: View {
             }
             Button("Cancel", role: .cancel) {}
         }
+    }
+
+    private var budgetLabel: String {
+        guard let budget = model.settings.monthlyBudget, budget > 0 else { return "Not set" }
+        return MoneyFormat.currency(budget, code: model.settings.currencyCode)
+    }
+
+    private func labeledRow(_ title: String, value: String) -> some View {
+        HStack {
+            Text(title).foregroundStyle(Theme.text)
+            Spacer()
+            Text(value).foregroundStyle(Theme.secondary)
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(Theme.tertiary)
+        }
+    }
+
+    private func ordinal(_ day: Int) -> String {
+        let suffix: String
+        switch day {
+        case 1, 21: suffix = "st"
+        case 2, 22: suffix = "nd"
+        case 3, 23: suffix = "rd"
+        default: suffix = "th"
+        }
+        return "\(day)\(suffix)"
+    }
+
+    private var budgetSheet: some View {
+        NavigationStack {
+            Form {
+                TextField("Monthly budget", text: $budgetText)
+                    .keyboardType(.decimalPad)
+            }
+            .navigationTitle("Monthly Budget")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editingBudget = false } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        saveBudget()
+                        editingBudget = false
+                    }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .presentationDetents([.medium])
+    }
+
+    private var cycleSheet: some View {
+        NavigationStack {
+            Form {
+                Picker("Day", selection: cycleDay) {
+                    ForEach(1...28, id: \.self) { day in
+                        Text(ordinal(day)).tag(day)
+                    }
+                }
+                .pickerStyle(.wheel)
+            }
+            .navigationTitle("Cycle starts on")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { editingCycle = false } }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .presentationDetents([.medium])
     }
 
     private var cycleDay: Binding<Int> {

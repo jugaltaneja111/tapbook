@@ -1,9 +1,10 @@
 import SwiftUI
 
 enum Theme {
-    static let background = Color(red: 0.035, green: 0.035, blue: 0.043)
-    static let card = Color(red: 0.11, green: 0.11, blue: 0.122)
-    static let raised = Color(red: 0.16, green: 0.16, blue: 0.176)
+    static let background = Color.black
+    static let card = Color(red: 28.0 / 255, green: 28.0 / 255, blue: 30.0 / 255)
+    static let raised = Color(red: 44.0 / 255, green: 44.0 / 255, blue: 46.0 / 255)
+    static let pace = Color(red: 0.25, green: 0.86, blue: 0.82)
     static let line = Color.white.opacity(0.08)
     static let text = Color(red: 0.97, green: 0.96, blue: 0.93)
     static let secondary = Color.white.opacity(0.58)

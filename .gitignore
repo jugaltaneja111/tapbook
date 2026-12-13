@@ -7,3 +7,5 @@ xcuserdata/
 *.ipa
 .swiftpm/
 .idea/
+Tapbook/Resources/LogExpense.shortcut
+build/LogExpense.shortcut
