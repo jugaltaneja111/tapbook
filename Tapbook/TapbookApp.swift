@@ -1,0 +1,80 @@
+import SwiftUI
+
+@main
+struct TapbookApp: App {
+    @State private var model: AppModel
+    @Environment(\.scenePhase) private var scenePhase
+
+    init() {
+        let model = AppModel()
+        _model = State(initialValue: model)
+        TapbookShortcuts.updateAppShortcutParameters()
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environment(model)
+                .preferredColorScheme(.dark)
+                .tint(Theme.text)
+                .onOpenURL { model.open($0) }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .active { model.reload() }
+                }
+        }
+    }
+}
+
+struct RootView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        ZStack {
+            Theme.background.ignoresSafeArea()
+            if let loadError = model.loadError, model.activeWallets.isEmpty {
+                VStack(spacing: 12) {
+                    Text("Tapbook")
+                        .font(.system(size: 40, weight: .bold, design: .serif))
+                    Text(loadError)
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(Theme.secondary)
+                }
+                .padding(24)
+            } else {
+                TabView(selection: $model.tab) {
+                    HistoryView()
+                        .tag(AppTab.history)
+                        .tabItem { Label("History", systemImage: "clock.arrow.circlepath") }
+                    LogView()
+                        .tag(AppTab.log)
+                        .tabItem { Label("Log", systemImage: "plus.circle.fill") }
+                    AnalyticsView()
+                        .tag(AppTab.analytics)
+                        .tabItem { Label("Analytics", systemImage: "chart.bar.xaxis") }
+                }
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if let banner = model.banner {
+                ToastBanner(banner: banner) {
+                    model.undoDelete()
+                }
+                .padding(.bottom, 56)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(duration: 0.28), value: model.banner?.id)
+        .sheet(isPresented: $model.showingSettings) {
+            SettingsView()
+                .environment(model)
+        }
+        .task(id: model.banner?.id) {
+            guard model.banner != nil else { return }
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            if model.banner != nil {
+                model.dismissBanner()
+            }
+        }
+    }
+}

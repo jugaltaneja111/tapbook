@@ -1,0 +1,579 @@
+import XCTest
+
+final class TapbookTests: XCTestCase {
+    private var directories: [URL] = []
+    private var calendar: Calendar { Calendars.expense(timeZone: TimeZone(secondsFromGMT: 0)!) }
+
+    override func tearDown() {
+        StoreLocation.groupDirectoryOverride = nil
+        KeychainVault.resetCacheForTests()
+        for directory in directories {
+            try? FileManager.default.removeItem(at: directory)
+        }
+        directories = []
+        super.tearDown()
+    }
+
+    func testFreshStoreSeedsWalletsCategoriesAndINR() throws {
+        let store = try makeStore()
+        XCTAssertEqual(store.schemaVersion(), 2)
+        XCTAssertEqual(store.wallets(includeArchived: false).map(\.name), ["Cash", "Bank / UPI", "Credit Card"])
+        XCTAssertEqual(store.wallets(includeArchived: false).filter(\.isDefault).map(\.id), [SeedID.cash])
+        XCTAssertEqual(store.categories().count, 8)
+        XCTAssertEqual(store.settings().currencyCode, "INR")
+        XCTAssertEqual(store.settings().cycleStartDay, 1)
+        XCTAssertEqual(store.activeWalletID(), SeedID.cash)
+        let again = try ExpenseStore(directory: store.directory, seedIfEmpty: true)
+        XCTAssertEqual(again.wallets(includeArchived: true).count, 3)
+        XCTAssertEqual(again.schemaVersion(), 2)
+    }
+
+    func testWalletCRUDReorderArchiveDeleteAndDefault() throws {
+        let store = try makeStore()
+        let created = try store.addWallet(name: "  Travel  ", emoji: "✈️", colorHex: "#4C8DFF", budget: 250)
+        XCTAssertEqual(created.name, "Travel")
+        XCTAssertEqual(created.budgetAmount, Optional(Decimal(250)))
+        var edited = created
+        edited.name = "Trips"
+        edited.isDefault = true
+        try store.updateWallet(edited)
+        XCTAssertEqual(store.wallets(includeArchived: false).first { $0.id == created.id }?.name, "Trips")
+        XCTAssertEqual(store.wallets(includeArchived: false).filter(\.isDefault).map(\.id), [created.id])
+
+        let original = store.wallets(includeArchived: true).map(\.id)
+        try store.reorderWallets(ids: Array(original.reversed()))
+        XCTAssertEqual(store.wallets(includeArchived: true).map(\.id), Array(original.reversed()))
+
+        try store.setWalletArchived(id: SeedID.card, archived: true)
+        XCTAssertFalse(store.wallets(includeArchived: false).contains { $0.id == SeedID.card })
+        XCTAssertTrue(store.wallets(includeArchived: true).contains { $0.id == SeedID.card && $0.isArchived })
+
+        let active = store.wallets(includeArchived: false).map(\.id)
+        for id in active.dropLast() {
+            try store.deleteWallet(id: id)
+        }
+        let last = try XCTUnwrap(store.wallets(includeArchived: false).first?.id)
+        XCTAssertThrowsError(try store.deleteWallet(id: last))
+        XCTAssertThrowsError(try store.setWalletArchived(id: last, archived: true))
+        XCTAssertEqual(store.wallets(includeArchived: false).count, 1)
+    }
+
+    func testCannotDeleteWalletOrCategoryInUse() throws {
+        let store = try makeStore()
+        _ = try store.addTransaction(sample(amount: 20, wallet: SeedID.cash, category: SeedID.food, date: date(2025, 3, 2)))
+        XCTAssertThrowsError(try store.deleteWallet(id: SeedID.cash)) { error in
+            guard case StoreError.inUse = error else { return XCTFail("\(error)") }
+        }
+        XCTAssertThrowsError(try store.deleteCategory(id: SeedID.food)) { error in
+            guard case StoreError.inUse = error else { return XCTFail("\(error)") }
+        }
+        XCTAssertEqual(store.transactions(range: nil, walletID: nil, categoryID: nil, search: nil).count, 1)
+        let ids = store.categories().map(\.id).filter { $0 != SeedID.food }
+        for id in ids {
+            try store.deleteCategory(id: id)
+        }
+        XCTAssertEqual(store.categories().map(\.id), [SeedID.food])
+        XCTAssertThrowsError(try store.deleteCategory(id: SeedID.food))
+    }
+
+    func testTransactionEditSearchAndRestore() throws {
+        let store = try makeStore()
+        let when = date(2025, 4, 4, 9)
+        let created = try store.addTransaction(sample(amount: Decimal(string: "12.50", locale: posix)!, note: "Nachos 100%", date: when))
+        XCTAssertEqual(store.activeWalletID(), SeedID.cash)
+        var edited = created
+        edited.amount = 15
+        edited.isCredit = true
+        edited.note = "refund"
+        edited.walletID = SeedID.bank
+        edited.categoryID = SeedID.transport
+        edited.occurredAt = date(2025, 4, 3, 12)
+        try store.updateTransaction(edited)
+        let stored = try XCTUnwrap(store.transaction(id: created.id))
+        XCTAssertEqual(stored.amount, 15)
+        XCTAssertTrue(stored.isCredit)
+        XCTAssertEqual(stored.walletID, SeedID.bank)
+        XCTAssertEqual(stored.note, "refund")
+
+        _ = try store.addTransaction(sample(amount: 8, note: "Nachos 100%", category: SeedID.food, date: when))
+        XCTAssertEqual(store.transactions(range: nil, walletID: nil, categoryID: nil, search: "nach").count, 1)
+        XCTAssertEqual(store.transactions(range: nil, walletID: nil, categoryID: nil, search: "100%").count, 1)
+        XCTAssertEqual(store.transactions(range: nil, walletID: nil, categoryID: nil, search: "FOOD").count, 1)
+        XCTAssertTrue(store.transactions(range: nil, walletID: nil, categoryID: nil, search: "zzz").isEmpty)
+
+        let removed = try XCTUnwrap(try store.deleteTransaction(id: created.id))
+        XCTAssertNil(store.transaction(id: created.id))
+        try store.restore(removed)
+        XCTAssertEqual(store.transaction(id: created.id)?.note, "refund")
+        XCTAssertThrowsError(try store.addTransaction(sample(amount: 0, date: when)))
+    }
+
+    func testMultipleWalletsAndPerWalletBudget() throws {
+        let store = try makeStore()
+        _ = try store.addTransaction(sample(amount: 10, wallet: SeedID.cash, date: date(2025, 5, 2)))
+        _ = try store.addTransaction(sample(amount: 30, wallet: SeedID.bank, date: date(2025, 5, 3)))
+        _ = try store.addTransaction(sample(amount: 4, wallet: SeedID.bank, credit: true, date: date(2025, 5, 3)))
+        let cash = store.transactions(range: nil, walletID: SeedID.cash, categoryID: nil, search: nil)
+        let bank = store.transactions(range: nil, walletID: SeedID.bank, categoryID: nil, search: nil)
+        XCTAssertEqual(Analytics.net(of: cash), 10)
+        XCTAssertEqual(Analytics.net(of: bank), 26)
+
+        var settings = store.settings()
+        settings.monthlyBudget = 500
+        settings.budgetScope = .overall
+        try store.save(settings: settings, now: date(2025, 5, 4))
+        XCTAssertEqual(store.resolvedBudget(walletID: nil, settings: store.settings()), Optional(Decimal(500)))
+        XCTAssertNil(store.resolvedBudget(walletID: SeedID.cash, settings: store.settings()))
+
+        var cashWallet = try XCTUnwrap(store.wallets(includeArchived: false).first { $0.id == SeedID.cash })
+        cashWallet.budgetAmount = 100
+        try store.updateWallet(cashWallet)
+        var bankWallet = try XCTUnwrap(store.wallets(includeArchived: false).first { $0.id == SeedID.bank })
+        bankWallet.budgetAmount = 50
+        try store.updateWallet(bankWallet)
+        var scoped = store.settings()
+        scoped.budgetScope = .perWallet
+        try store.save(settings: scoped, now: date(2025, 5, 4))
+        XCTAssertEqual(store.resolvedBudget(walletID: SeedID.cash, settings: store.settings()), Optional(Decimal(100)))
+        XCTAssertEqual(store.resolvedBudget(walletID: nil, settings: store.settings()), Optional(Decimal(150)))
+
+        var day = store.settings()
+        day.cycleStartDay = 31
+        try store.save(settings: day, now: date(2025, 5, 4))
+        XCTAssertEqual(store.settings().cycleStartDay, 28)
+    }
+
+    func testCreditMathBudgetLeftAndProjection() {
+        let period = BudgetCycle.range(containing: date(2025, 3, 5), startDay: 1, calendar: calendar)
+        XCTAssertEqual(period.dayCount(calendar: calendar), 31)
+        let summary = Analytics.summarize(
+            transactions: [
+                transaction(amount: 100, date: date(2025, 3, 2)),
+                transaction(amount: 40, date: date(2025, 3, 3)),
+                transaction(amount: 15, credit: true, date: date(2025, 3, 4))
+            ],
+            budget: 200,
+            period: period,
+            now: date(2025, 3, 5),
+            calendar: calendar,
+            previousNet: 100
+        )
+        XCTAssertEqual(summary.expense, 140)
+        XCTAssertEqual(summary.credit, 15)
+        XCTAssertEqual(summary.net, 125)
+        XCTAssertEqual(summary.budgetLeft, Optional(Decimal(75)))
+        XCTAssertEqual(summary.daysElapsed, 5)
+        XCTAssertEqual(summary.dailyAverage, 25)
+        XCTAssertEqual(summary.projected, 775)
+        XCTAssertEqual(summary.comparedToPrevious, Optional(Decimal(25)))
+
+        let progress = Analytics.progress(net: 250, budget: 200)
+        XCTAssertEqual(progress.fraction, 1, accuracy: 0.001)
+        XCTAssertTrue(progress.isOver)
+        let under = Analytics.progress(net: -20, budget: 200)
+        XCTAssertEqual(under.fraction, 0, accuracy: 0.001)
+        XCTAssertFalse(under.isOver)
+    }
+
+    func testCategoryShareAndYearBars() {
+        let rows = Analytics.categories(
+            transactions: [
+                transaction(amount: 75, category: "food", date: date(2025, 1, 2)),
+                transaction(amount: 25, category: "taxi", date: date(2025, 1, 3)),
+                transaction(amount: 10, category: "taxi", credit: true, date: date(2025, 1, 4))
+            ],
+            categoryOrder: []
+        )
+        XCTAssertEqual(rows.map(\.categoryID), ["food", "taxi"])
+        XCTAssertEqual(rows[0].net, 75)
+        XCTAssertEqual(rows[1].net, 15)
+        XCTAssertEqual(rows[0].share, 75.0 / 90.0, accuracy: 0.001)
+        XCTAssertEqual(rows[1].share, 15.0 / 90.0, accuracy: 0.001)
+
+        let bars = Analytics.cycleBars(
+            transactions: [
+                transaction(amount: 10, date: date(2025, 1, 15)),
+                transaction(amount: 5, credit: true, date: date(2025, 3, 2))
+            ],
+            year: 2025,
+            startDay: 1,
+            calendar: calendar
+        )
+        XCTAssertEqual(bars.count, 12)
+        XCTAssertEqual(bars[0].net, 10)
+        XCTAssertEqual(bars[1].net, 0)
+        XCTAssertEqual(bars[2].net, -5)
+        XCTAssertEqual(bars[0].name, "January")
+    }
+
+    func testFebruaryLeapNonLeapAndDay28Boundaries() {
+        XCTAssertEqual(BudgetCycle.clampedStartDay(0), 1)
+        XCTAssertEqual(BudgetCycle.clampedStartDay(28), 28)
+        XCTAssertEqual(BudgetCycle.clampedStartDay(31), 28)
+
+        let leap = BudgetCycle.range(containing: date(2024, 2, 29), startDay: 28, calendar: calendar)
+        XCTAssertEqual(leap.start, midnight(2024, 2, 28))
+        XCTAssertEqual(leap.end, midnight(2024, 3, 28))
+        XCTAssertEqual(leap.dayCount(calendar: calendar), 29)
+        XCTAssertTrue(leap.contains(date(2024, 2, 29)))
+        XCTAssertFalse(leap.contains(date(2024, 2, 27)))
+        XCTAssertFalse(leap.contains(midnight(2024, 3, 28)))
+
+        let nonLeap = BudgetCycle.range(containing: date(2025, 2, 28), startDay: 28, calendar: calendar)
+        XCTAssertEqual(nonLeap.start, midnight(2025, 2, 28))
+        XCTAssertEqual(nonLeap.end, midnight(2025, 3, 28))
+        XCTAssertEqual(nonLeap.dayCount(calendar: calendar), 28)
+
+        let january = BudgetCycle.range(containing: date(2024, 1, 31), startDay: 28, calendar: calendar)
+        XCTAssertEqual(january.dayCount(calendar: calendar), 31)
+        XCTAssertFalse(january.contains(date(2024, 2, 29)))
+
+        let lateJanuary = BudgetCycle.range(containing: date(2025, 1, 31), startDay: 28, calendar: calendar)
+        XCTAssertEqual(lateJanuary.start, midnight(2025, 1, 28))
+        XCTAssertTrue(lateJanuary.contains(date(2025, 1, 31)))
+        XCTAssertFalse(lateJanuary.contains(date(2025, 1, 27)))
+
+        let marchFirst = BudgetCycle.range(containing: date(2025, 3, 1), startDay: 28, calendar: calendar)
+        XCTAssertEqual(marchFirst.start, midnight(2025, 2, 28))
+        XCTAssertTrue(marchFirst.contains(date(2025, 3, 1)))
+        XCTAssertFalse(marchFirst.contains(midnight(2025, 3, 28)))
+
+        let newYear = BudgetCycle.range(containing: date(2025, 1, 1), startDay: 28, calendar: calendar)
+        XCTAssertEqual(newYear.start, midnight(2024, 12, 28))
+        XCTAssertEqual(newYear.end, midnight(2025, 1, 28))
+        XCTAssertTrue(newYear.contains(date(2024, 12, 31)))
+
+        let calendarMonth = BudgetCycle.range(containing: date(2025, 1, 31), startDay: 1, calendar: calendar)
+        XCTAssertEqual(calendarMonth.start, midnight(2025, 1, 1))
+        XCTAssertEqual(calendarMonth.end, midnight(2025, 2, 1))
+        XCTAssertTrue(calendarMonth.contains(date(2025, 1, 31)))
+        XCTAssertFalse(calendarMonth.contains(date(2025, 2, 1)))
+
+        let forced = BudgetCycle.range(containing: date(2025, 1, 31), startDay: 31, calendar: calendar)
+        XCTAssertEqual(forced.start, midnight(2025, 1, 28))
+
+        let cycles = BudgetCycle.cyclesStarting(inYear: 2024, startDay: 28, calendar: calendar)
+        XCTAssertEqual(cycles.count, 12)
+        XCTAssertEqual(cycles[1].dayCount(calendar: calendar), 29)
+        XCTAssertEqual(BudgetCycle.cyclesStarting(inYear: 2025, startDay: 28, calendar: calendar)[1].dayCount(calendar: calendar), 28)
+    }
+
+    func testWeekStartsMondayAndMonthScopeUsesCycle() throws {
+        let week = BudgetCycle.weekRange(containing: date(2025, 1, 15), calendar: calendar)
+        XCTAssertEqual(calendar.component(.weekday, from: week.start), 2)
+        XCTAssertEqual(week.dayCount(calendar: calendar), 7)
+        XCTAssertTrue(week.contains(date(2025, 1, 15)))
+        XCTAssertFalse(week.contains(week.end))
+
+        let now = date(2025, 2, 1)
+        let month = try XCTUnwrap(HistoryScope.month.range(now: now, startDay: 28, calendar: calendar))
+        XCTAssertEqual(month.start, midnight(2025, 1, 28))
+        XCTAssertEqual(month.end, midnight(2025, 2, 28))
+
+        let store = try makeStore()
+        _ = try store.addTransaction(sample(amount: 1, date: date(2025, 1, 27)))
+        _ = try store.addTransaction(sample(amount: 2, date: date(2025, 1, 31)))
+        _ = try store.addTransaction(sample(amount: 3, date: date(2025, 2, 1)))
+        _ = try store.addTransaction(sample(amount: 4, date: date(2025, 2, 28)))
+        let rows = store.transactions(range: month, walletID: nil, categoryID: nil, search: nil)
+        XCTAssertEqual(rows.map(\.amount), [Decimal(3), Decimal(2)])
+    }
+
+    func testMigrationAddsSourceAndKeepsLegacyRows() throws {
+        let directory = scratch()
+        try ExpenseStore.makeVersion1Database(at: directory)
+        let connection = try SQLiteConnection(path: directory.appendingPathComponent("tapbook.sqlite").path)
+        let stamp = Date(timeIntervalSince1970: 1_700_000_000).timeIntervalSince1970
+        try connection.run(
+            "INSERT INTO wallets (id, name, emoji, color_hex, sort_order, is_archived, is_default, budget_amount, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [.text("w"), .text("Cash"), .text("💵"), .text("34C759"), .int(0), .int(0), .int(1), .null, .double(stamp)]
+        )
+        try connection.run(
+            "INSERT INTO categories (id, name, emoji, color_hex, sort_order, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            [.text("c"), .text("Food"), .text("🍔"), .text("FF5A36"), .int(0), .double(stamp)]
+        )
+        try connection.run(
+            "INSERT INTO transactions (id, wallet_id, category_id, amount, is_credit, note, occurred_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [.text("t"), .text("w"), .text("c"), .text("12.50"), .int(0), .text("legacy"), .double(stamp), .double(stamp), .double(stamp)]
+        )
+        connection.close()
+
+        let store = try ExpenseStore(directory: directory, seedIfEmpty: false)
+        XCTAssertEqual(store.schemaVersion(), 2)
+        let legacy = try XCTUnwrap(store.transaction(id: "t"))
+        XCTAssertEqual(legacy.source, TransactionSource.app)
+        XCTAssertEqual(legacy.note, "legacy")
+        XCTAssertEqual(legacy.amount, DecimalCoding.decode("12.50") ?? -1)
+        let reopened = try ExpenseStore(directory: directory, seedIfEmpty: false)
+        XCTAssertEqual(reopened.schemaVersion(), 2)
+        XCTAssertEqual(reopened.transaction(id: "t")?.note, "legacy")
+        XCTAssertEqual(reopened.wallets(includeArchived: true).count, 1)
+    }
+
+    func testCSVEscapingRangesAndWalletColumn() throws {
+        XCTAssertEqual(CSVExporter.escape("plain"), "plain")
+        XCTAssertEqual(CSVExporter.escape("hello, \"world\"\nnext"), "\"hello, \"\"world\"\"\nnext\"")
+
+        let store = try makeStore()
+        let inside = date(2025, 6, 10, 15)
+        let outside = date(2024, 1, 2, 12)
+        _ = try store.addTransaction(sample(
+            amount: DecimalCoding.decode("9.50")!,
+            wallet: SeedID.bank,
+            category: SeedID.food,
+            note: "hello, \"world\"\nnext",
+            credit: true,
+            date: inside
+        ))
+        _ = try store.addTransaction(sample(amount: 3, date: outside))
+        let csv = CSVExporter.render(
+            transactions: store.transactions(range: nil, walletID: nil, categoryID: nil, search: nil),
+            wallets: store.wallets(includeArchived: true),
+            categories: store.categories(),
+            currencyCode: "INR",
+            calendar: calendar
+        )
+        XCTAssertTrue(csv.hasPrefix("date,wallet,category,type,amount,currency,note\n"))
+        XCTAssertTrue(csv.contains("Bank / UPI,Food,credit,"))
+        XCTAssertTrue(csv.contains(",INR,"))
+        XCTAssertTrue(csv.contains("\"hello, \"\"world\"\"\nnext\""))
+
+        let custom = ExportSpan.custom(start: date(2025, 6, 1), end: date(2025, 6, 30))
+        let range = try XCTUnwrap(custom.range(now: inside, startDay: 1, calendar: calendar))
+        let filtered = store.transactions(range: range, walletID: nil, categoryID: nil, search: nil)
+        XCTAssertEqual(filtered.count, 1)
+        let year = try XCTUnwrap(ExportSpan.thisYear.range(now: inside, startDay: 1, calendar: calendar))
+        XCTAssertTrue(year.contains(inside))
+        XCTAssertFalse(year.contains(outside))
+        XCTAssertNil(ExportSpan.all.range(now: inside, startDay: 1, calendar: calendar))
+    }
+
+    func testBackupRoundTripAndRejectedArchiveDoesNotWipe() throws {
+        let store = try makeStore()
+        var settings = store.settings()
+        settings.currencyCode = "USD"
+        settings.monthlyBudget = 800
+        settings.cycleStartDay = 15
+        settings.budgetScope = .perWallet
+        try store.save(settings: settings, now: date(2025, 7, 1))
+        var card = try XCTUnwrap(store.wallets(includeArchived: true).first { $0.id == SeedID.card })
+        card.isArchived = true
+        card.budgetAmount = 40
+        try store.updateWallet(card)
+        _ = try store.addTransaction(sample(
+            amount: DecimalCoding.decode("18.25")!,
+            note: "café \"lunch\",\nline",
+            credit: true,
+            date: date(2025, 7, 2, 13),
+            source: TransactionSource.siri
+        ))
+
+        let exportedAt = date(2025, 7, 3)
+        let archive = store.exportArchive(now: exportedAt)
+        let data = try ArchiveCoding.encode(archive)
+        XCTAssertTrue(String(data: data, encoding: .utf8)?.contains("tapbook") == true)
+        let decoded = try ArchiveCoding.decode(data)
+        XCTAssertEqual(decoded.transactions.map(\.note), archive.transactions.map(\.note))
+        XCTAssertEqual(decoded.settings.currencyCode, "USD")
+        XCTAssertEqual(decoded.settings.cycleStartDay, 15)
+        XCTAssertEqual(decoded.settings.monthlyBudget, 800)
+
+        let restored = try makeStore()
+        _ = try restored.addTransaction(sample(amount: 99, date: date(2025, 7, 4)))
+        try restored.replace(with: decoded)
+        XCTAssertEqual(restored.settings().currencyCode, "USD")
+        XCTAssertEqual(restored.settings().cycleStartDay, 15)
+        XCTAssertEqual(restored.settings().budgetScope, .perWallet)
+        XCTAssertEqual(restored.wallets(includeArchived: true).first { $0.id == SeedID.card }?.isArchived, true as Bool?)
+        XCTAssertEqual(restored.wallets(includeArchived: true).first { $0.id == SeedID.card }?.budgetAmount, Optional(Decimal(40)))
+        let rows = restored.transactions(range: nil, walletID: nil, categoryID: nil, search: nil)
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows[0].note, "café \"lunch\",\nline")
+        XCTAssertTrue(rows[0].isCredit)
+        XCTAssertEqual(rows[0].amount, DecimalCoding.decode("18.25") ?? -1)
+        XCTAssertEqual(rows[0].source, TransactionSource.siri)
+
+        var broken = decoded
+        broken.version = 99
+        XCTAssertThrowsError(try restored.replace(with: broken))
+        XCTAssertEqual(restored.transactions(range: nil, walletID: nil, categoryID: nil, search: nil).count, 1)
+
+        var missing = decoded
+        missing.transactions[0].categoryID = "missing"
+        XCTAssertThrowsError(try restored.replace(with: missing))
+        XCTAssertEqual(restored.transactions(range: nil, walletID: nil, categoryID: nil, search: nil).first?.note, "café \"lunch\",\nline")
+
+        XCTAssertThrowsError(try ArchiveCoding.decode(Data("{\"format\":\"other\",\"version\":1}".utf8)))
+    }
+
+    func testProvisionParsingKeychainCandidatesAndStorageFallback() throws {
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0"><dict>
+        <key>ApplicationIdentifierPrefix</key><array><string>ABCDE12345</string></array>
+        <key>Entitlements</key><dict>
+        <key>com.apple.security.application-groups</key>
+        <array>
+        <string>group.ABCDE12345.1</string>
+        <string>group.app.tapbook.shared</string>
+        <string>group.$(AppIdentifierPrefix).ignored</string>
+        <string></string>
+        </array>
+        <key>keychain-access-groups</key>
+        <array><string>ABCDE12345.*</string></array>
+        <key>application-identifier</key>
+        <string>ABCDE12345.app.tapbook.ios</string>
+        </dict></dict></plist>
+        """
+        let data = Data("CMS-PREFIX".utf8) + Data(xml.utf8) + Data("TRAILER".utf8)
+        XCTAssertEqual(
+            SharedContainer.groups(inProvisionData: data).sorted(),
+            ["group.ABCDE12345.1", "group.app.tapbook.shared"]
+        )
+        XCTAssertEqual(SharedContainer.teamPrefix(inProvisionData: data), "ABCDE12345")
+        XCTAssertEqual(
+            SharedContainer.keychainCandidates(accessGroups: SharedContainer.keychainAccessGroups(inProvisionData: data), teamPrefix: "ABCDE12345"),
+            ["ABCDE12345.tapbook.shared"]
+        )
+        XCTAssertFalse(SharedContainer.isTeamID("short"))
+        let ids = SharedContainer.candidateGroupIDs(bundle: Bundle(for: TapbookTests.self))
+        XCTAssertTrue(ids.contains(SharedContainer.preferredGroupID))
+        XCTAssertTrue(ids.allSatisfy { !$0.contains("$") })
+
+        defer { StoreLocation.groupDirectoryOverride = nil }
+        let groupRoot = scratch()
+        StoreLocation.groupDirectoryOverride = { _ in groupRoot }
+        let shared = StoreLocation.resolve(localDirectory: scratch())
+        XCTAssertEqual(shared.mode, .appGroup)
+        XCTAssertEqual(shared.groupID, SharedContainer.candidateGroupIDs().first)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: shared.directory.path))
+
+        StoreLocation.groupDirectoryOverride = { _ in nil }
+        let localRoot = scratch()
+        let local = StoreLocation.resolve(localDirectory: localRoot)
+        XCTAssertEqual(local.mode, .local)
+        XCTAssertNil(local.groupID)
+        XCTAssertEqual(local.directory.standardizedFileURL.path, localRoot.standardizedFileURL.path)
+        XCTAssertEqual(StorageMode.appGroup.title, "Shared folder")
+        XCTAssertEqual(StorageMode.keychain.detail(group: "TEAM.tapbook.shared"), "TEAM.tapbook.shared")
+        XCTAssertEqual(StorageMode.local.title, "This app only")
+    }
+
+    func testCurrencyCatalogAmountEntryAndLogLink() {
+        XCTAssertGreaterThanOrEqual(CurrencyCatalog.codes.count, 150)
+        XCTAssertTrue(CurrencyCatalog.codes.contains("INR"))
+        XCTAssertTrue(CurrencyCatalog.codes.contains("USD"))
+        XCTAssertTrue(CurrencyCatalog.codes.contains("EUR"))
+        XCTAssertTrue(CurrencyCatalog.codes.contains("JPY"))
+        XCTAssertEqual(CurrencyCatalog.symbol(for: "INR"), "₹")
+        XCTAssertEqual(MoneyFormat.fractionDigits(for: "INR"), 2)
+        XCTAssertEqual(MoneyFormat.fractionDigits(for: "JPY"), 0)
+
+        var text = "0"
+        text = AmountEntry.apply(.digit(2), to: text, fractionDigits: 2)
+        text = AmountEntry.apply(.decimal, to: text, fractionDigits: 2)
+        text = AmountEntry.apply(.digit(5), to: text, fractionDigits: 2)
+        text = AmountEntry.apply(.digit(5), to: text, fractionDigits: 2)
+        XCTAssertEqual(text, "2.55")
+        text = AmountEntry.apply(.digit(9), to: text, fractionDigits: 2)
+        XCTAssertEqual(text, "2.55")
+        text = AmountEntry.apply(.backspace, to: text, fractionDigits: 2)
+        XCTAssertEqual(text, "2.5")
+        XCTAssertEqual(AmountEntry.apply(.decimal, to: "4", fractionDigits: 0), "4")
+        XCTAssertEqual(AmountEntry.sanitize("₹12,50", fractionDigits: 2), "12.50")
+        XCTAssertEqual(AmountEntry.decimal(from: "12."), 12)
+
+        let link = URL(string: "tapbook://log?amount=12.5&note=coffee%20shop&credit=1&category=Food&wallet=Cash")!
+        let seed = LogLink.parse(link)
+        XCTAssertEqual(seed?.amountText, "12.5")
+        XCTAssertEqual(seed?.note, "coffee shop")
+        XCTAssertEqual(seed?.isCredit, true)
+        XCTAssertEqual(seed?.category, "Food")
+        XCTAssertEqual(seed?.wallet, "Cash")
+        XCTAssertNotNil(LogLink.parse(URL(string: "tapbook://log")!))
+        XCTAssertNil(LogLink.parse(URL(string: "https://example.com/log")!))
+    }
+
+    func testWidgetLoaderReadsTheSameDatabase() throws {
+        let store = try makeStore()
+        var settings = store.settings()
+        settings.monthlyBudget = 200
+        settings.cycleStartDay = 1
+        try store.save(settings: settings, now: date(2025, 3, 5))
+        _ = try store.addTransaction(sample(amount: 80, date: date(2025, 3, 4)))
+        _ = try store.addTransaction(sample(amount: 20, credit: true, date: date(2025, 3, 4)))
+        let snapshot = WidgetLoader.load(now: date(2025, 3, 5), calendar: calendar, directory: store.directory)
+        XCTAssertEqual(snapshot.currencyCode, "INR")
+        XCTAssertEqual(snapshot.cycleSpendDecimal, 60)
+        XCTAssertEqual(snapshot.todaySpendDecimal, 0)
+        XCTAssertEqual(snapshot.budgetDecimal, Optional(Decimal(200)))
+        XCTAssertEqual(snapshot.budgetLeftDecimal, Optional(Decimal(140)))
+        XCTAssertEqual(snapshot.progressFraction, 0.3, accuracy: 0.001)
+
+        let coded = try JSONEncoder().encode(snapshot)
+        let decoded = try JSONDecoder().decode(WidgetSnapshot.self, from: coded)
+        XCTAssertEqual(decoded.cycleSpendDecimal, 60)
+        XCTAssertEqual(WidgetLoader.load(directory: scratch()).currencyCode, "INR")
+    }
+
+    private func makeStore() throws -> ExpenseStore {
+        try ExpenseStore(directory: scratch())
+    }
+
+    private func scratch() -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("tapbook-\(UUID().uuidString)", isDirectory: true)
+        directories.append(url)
+        return url
+    }
+
+    private func date(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12) -> Date {
+        midnight(year, month, day).addingTimeInterval(TimeInterval(hour) * 3600)
+    }
+
+    private func midnight(_ year: Int, _ month: Int, _ day: Int) -> Date {
+        BudgetCycle.dateOn(year: year, month: month, day: day, calendar: calendar)
+    }
+
+    private func sample(
+        amount: Decimal,
+        wallet: String = SeedID.cash,
+        category: String = SeedID.food,
+        note: String = "",
+        credit: Bool = false,
+        date: Date,
+        source: String = TransactionSource.app
+    ) -> TransactionDraft {
+        TransactionDraft(
+            walletID: wallet,
+            categoryID: category,
+            amount: amount,
+            isCredit: credit,
+            note: note,
+            occurredAt: date,
+            source: source
+        )
+    }
+
+    private func transaction(
+        amount: Decimal,
+        category: String = "food",
+        credit: Bool = false,
+        date: Date
+    ) -> Transaction {
+        Transaction(
+            id: UUID().uuidString,
+            walletID: "w",
+            categoryID: category,
+            amount: amount,
+            isCredit: credit,
+            note: "",
+            occurredAt: date,
+            createdAt: date,
+            updatedAt: date,
+            source: TransactionSource.app
+        )
+    }
+
+    private var posix: Locale { Locale(identifier: "en_US_POSIX") }
+}
