@@ -81,9 +81,11 @@ Export CSV from Settings for this cycle, last cycle, this year, all time, or a c
 
 ## Log from a shortcut
 
-Unsigned shortcut files are rejected by Shortcuts, so Tapbook does not import one. Build the shortcut on the iPhone, or open an iCloud link once that link is pasted into `ShortcutLink.iCloudURL`.
+Unsigned shortcut files are rejected by Shortcuts, so Tapbook does not import one. In Settings, **Add Shortcut** opens this iCloud link, which shows the iOS Add Shortcut preview:
 
-In Settings, **Add Shortcut** opens the iCloud link when that constant is set. Until then it shows these actions, in order:
+https://www.icloud.com/shortcuts/09751b0e3baf4f02a48016257fa67cd6
+
+**Build it manually** lists these actions if you would rather make the shortcut yourself:
 
 1. Ask for Number, prompt **How much?**
 2. List, containing your category names (the sheet lists the names currently in Tapbook)

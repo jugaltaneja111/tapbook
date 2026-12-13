@@ -287,9 +287,44 @@ enum LogLink {
     static func matchCategory(_ raw: String, in categories: [Category]) -> Category? {
         let wanted = normalizedName(raw)
         guard !wanted.isEmpty else { return nil }
-        return categories.first { category in
+        if let exact = categories.first(where: { category in
             same(category.name, wanted) || same(normalizedName("\(category.emoji) \(category.name)"), wanted) || same("\(category.emoji) \(category.name)", raw.trimmingCharacters(in: .whitespacesAndNewlines))
+        }) {
+            return exact
         }
+        let folded = fold(wanted)
+        if folded.count >= 4 {
+            let prefixes = categories.filter { category in
+                let name = fold(category.name)
+                guard min(name.count, folded.count) >= 4 else { return false }
+                return name.hasPrefix(folded) || folded.hasPrefix(name)
+            }
+            if prefixes.count == 1 { return prefixes[0] }
+        }
+        let close = categories.filter { editDistance(fold($0.name), folded) <= 1 }
+        return close.count == 1 ? close[0] : nil
+    }
+
+    static func editDistance(_ left: String, _ right: String) -> Int {
+        let a = Array(left)
+        let b = Array(right)
+        if a.isEmpty { return b.count }
+        if b.isEmpty { return a.count }
+        var previous = Array(0...b.count)
+        var current = Array(repeating: 0, count: b.count + 1)
+        for i in 1...a.count {
+            current[0] = i
+            for j in 1...b.count {
+                let cost = a[i - 1] == b[j - 1] ? 0 : 1
+                current[j] = min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost)
+            }
+            swap(&previous, &current)
+        }
+        return previous[b.count]
+    }
+
+    private static func fold(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en"))
     }
 
     private static func matchWallet(_ raw: String?, in wallets: [Wallet]) -> Wallet? {

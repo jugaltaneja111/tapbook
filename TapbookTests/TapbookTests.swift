@@ -565,6 +565,36 @@ final class TapbookTests: XCTestCase {
         XCTAssertTrue(LogSaveDeduper.accept(key: "other", now: now, previousKey: "same", previousAt: now))
     }
 
+    func testCategoryMatchAcceptsAUniquePrefixOrOneEdit() {
+        let names = ["Food", "Transport", "Shopping", "Bills", "Entertainment", "Personal", "Other", "Health"]
+        let categories = names.enumerated().map { index, name in
+            Category(id: name.lowercased(), name: name, emoji: "•", colorHex: "FFFFFF", sortOrder: index, createdAt: Date(timeIntervalSince1970: 0))
+        }
+        XCTAssertEqual(LogLink.matchCategory("Healt", in: categories)?.name, "Health")
+        XCTAssertEqual(LogLink.matchCategory("healt", in: categories)?.name, "Health")
+        XCTAssertEqual(LogLink.matchCategory("Entertainme", in: categories)?.name, "Entertainment")
+        XCTAssertEqual(LogLink.matchCategory("FOOD", in: categories)?.name, "Food")
+        XCTAssertEqual(LogLink.matchCategory("Healph", in: categories)?.name, "Health")
+        XCTAssertNil(LogLink.matchCategory("Rent", in: categories))
+
+        let shop = Category(id: "shopping", name: "Shopping", emoji: "•", colorHex: "FFFFFF", sortOrder: 0, createdAt: Date(timeIntervalSince1970: 0))
+        let shoppe = Category(id: "shoppe", name: "Shoppe", emoji: "•", colorHex: "FFFFFF", sortOrder: 1, createdAt: Date(timeIntervalSince1970: 0))
+        XCTAssertNil(LogLink.matchCategory("Shop", in: [shop, shoppe]))
+
+        let cat = Category(id: "cat", name: "Cat", emoji: "•", colorHex: "FFFFFF", sortOrder: 0, createdAt: Date(timeIntervalSince1970: 0))
+        let car = Category(id: "car", name: "Car", emoji: "•", colorHex: "FFFFFF", sortOrder: 1, createdAt: Date(timeIntervalSince1970: 0))
+        XCTAssertNil(LogLink.matchCategory("Caz", in: [cat, car]))
+
+        let health = categories.first { $0.name == "Health" }!
+        let url = URL(string: "tapbook://log?amount=40&category=Healt")!
+        guard case let .save(draft) = LogLink.handoff(url, categories: categories, wallets: [
+            Wallet(id: "cash", name: "Cash", emoji: "💵", colorHex: "34C759", sortOrder: 0, isArchived: false, isDefault: true, budgetAmount: nil, createdAt: Date(timeIntervalSince1970: 0))
+        ]) else {
+            return XCTFail("Healt should save as Health")
+        }
+        XCTAssertEqual(draft.categoryID, health.id)
+    }
+
     func testWholeRupeesDropTrailingZerosAndAZeroPreviousPeriodIsNotAChange() {
         let whole = MoneyFormat.currency(150, code: "INR", locale: Locale(identifier: "en_IN"))
         XCTAssertFalse(whole.contains(".00"))

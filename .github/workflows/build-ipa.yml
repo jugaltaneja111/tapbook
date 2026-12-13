@@ -47,7 +47,7 @@ jobs:
 
           Download **Tapbook.ipa** from the assets below. Install steps are in the [README](https://github.com/jugaltaneja111/tapbook/blob/main/README.md).
 
-          1.1.0 matches Tappy’s layout more closely, adds in-settings categories, and a one-tap **Log Expense** shortcut. **LogExpense.shortcut** is also attached so Shortcuts can import it. There is no account and no subscription.
+          1.1.0 matches Tappy’s layout more closely and adds in-settings categories. Add the logging shortcut from [this iCloud link](https://www.icloud.com/shortcuts/09751b0e3baf4f02a48016257fa67cd6). There is no account and no subscription.
           EOF
           if gh release view v1.1.0 >/dev/null 2>&1; then
             gh release delete v1.1.0 --yes --cleanup-tag

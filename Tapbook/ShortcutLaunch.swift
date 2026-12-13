@@ -2,9 +2,8 @@ import SwiftUI
 import UIKit
 
 enum ShortcutLink {
-    /// Paste the iCloud shortcut link here when it is ready.
-    /// Example: `static let iCloudURL: URL? = URL(string: "https://www.icloud.com/shortcuts/...")`
-    static let iCloudURL: URL? = nil
+    /// Opens the iOS Add Shortcut preview. Nil falls back to the manual steps.
+    static let iCloudURL: URL? = URL(string: "https://www.icloud.com/shortcuts/09751b0e3baf4f02a48016257fa67cd6")
 }
 
 struct QuickLaunchSection: View {
@@ -31,20 +30,26 @@ struct QuickLaunchSection: View {
                             .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                     .buttonStyle(.plain)
-                    Button("I've added it") {
-                        model.markShortcutInstalled()
-                    }
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Theme.pace)
-                    .frame(maxWidth: .infinity)
-                } else {
-                    Text("Log Expense is ready to attach.")
-                        .font(.subheadline)
-                        .foregroundStyle(Theme.secondary)
-                    Button("Add Shortcut again", action: addShortcut)
-                        .font(.subheadline.weight(.semibold))
+                Button("I've added it") {
+                    model.markShortcutInstalled()
                 }
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Theme.pace)
+                .frame(maxWidth: .infinity)
+            } else {
+                Text("Log Expense is ready to attach.")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.secondary)
+                Button("Add Shortcut again", action: addShortcut)
+                    .font(.subheadline.weight(.semibold))
             }
+            Button("Build it manually") {
+                showingSteps = true
+            }
+            .font(.footnote)
+            .foregroundStyle(Theme.tertiary)
+            .frame(maxWidth: .infinity)
+        }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -108,7 +113,7 @@ struct ShortcutRecipeSheet: View {
         NavigationStack {
             List {
                 Section {
-                    Text("Build this in Shortcuts, then tap I've added it. An iCloud link can replace these steps later.")
+                    Text("Add Shortcut opens the iCloud preview. These are the same actions if you build it here instead.")
                         .font(.subheadline)
                         .foregroundStyle(Theme.secondary)
                 }
