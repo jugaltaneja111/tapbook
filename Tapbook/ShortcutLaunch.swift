@@ -40,7 +40,7 @@ struct QuickLaunchSection: View {
             if !model.settings.shortcutInstalled {
                 Text("Add the shortcut first")
                     .font(.system(size: 20, weight: .bold))
-                Text("Tap the button, then press Add Shortcut on the preview that opens. That’s it.")
+                Text("Tap the button, then press Add Shortcut on the preview that opens. The shortcut asks how much and opens Tapbook with that amount filled in.")
                     .font(.subheadline)
                     .foregroundStyle(Theme.secondary)
                     .fixedSize(horizontal: false, vertical: true)

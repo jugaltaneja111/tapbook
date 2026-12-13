@@ -219,7 +219,6 @@ struct AnalyticsView: View {
                 .foregroundStyle(Theme.pace)
                 .cornerRadius(4)
             }
-            .chartXScale(domain: 1...12)
             .chartYAxis(.hidden)
             .chartXAxis {
                 AxisMarks(values: Array(1...12)) { value in
