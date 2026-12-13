@@ -83,7 +83,7 @@ Export CSV from Settings for this cycle, last cycle, this year, all time, or a c
 
 Unsigned shortcut files are rejected by Shortcuts, so Tapbook does not import one. In Settings, **Add Shortcut** opens this iCloud link, which shows the iOS Add Shortcut preview:
 
-https://www.icloud.com/shortcuts/09751b0e3baf4f02a48016257fa67cd6
+https://www.icloud.com/shortcuts/24900f61ad4e42b5b4a4b9b16412eb93
 
 **Build it manually** lists these actions if you would rather make the shortcut yourself:
 

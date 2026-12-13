@@ -3,7 +3,7 @@ import UIKit
 
 enum ShortcutLink {
     /// Opens the iOS Add Shortcut preview. Nil falls back to the manual steps.
-    static let iCloudURL: URL? = URL(string: "https://www.icloud.com/shortcuts/09751b0e3baf4f02a48016257fa67cd6")
+    static let iCloudURL: URL? = URL(string: "https://www.icloud.com/shortcuts/24900f61ad4e42b5b4a4b9b16412eb93")
 }
 
 struct QuickLaunchSection: View {
