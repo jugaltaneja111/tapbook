@@ -39,7 +39,7 @@ struct AnalyticsView: View {
     private var spending: some View {
         let _ = model.revision
         let snapshot = model.analytics(period: period, walletID: walletID, now: anchor)
-        ScrollView {
+        return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 ScreenHeader(title: "Spending", subtitle: nil)
                 FilterPills(options: AnalyticsPeriod.allCases, selection: period, title: \.title) { choice in
