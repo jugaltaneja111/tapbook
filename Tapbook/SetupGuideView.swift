@@ -7,11 +7,11 @@ struct SetupGuideView: View {
                 Text("Log an expense without opening Tapbook first. If a signer hides Shortcuts actions, the link at the bottom still opens the keypad.")
                     .foregroundStyle(Theme.secondary)
                 guideCard(title: "Back Tap", systemImage: "circle.circle", steps: [
-                    "Open Tapbook once after installing so it can register its Shortcuts action.",
-                    "Open the Shortcuts app and create a shortcut that runs Log Expense.",
-                    "Set the amount, category, and an optional note. Leave the wallet empty to use your default wallet.",
+                    "Open Tapbook once after installing so Shortcuts can see Log Expense.",
+                    "Open the Shortcuts app and find Tapbook → Log Expense.",
                     "On the iPhone, open Settings → Accessibility → Touch → Back Tap.",
-                    "Choose Double Tap or Triple Tap, then choose the shortcut under Shortcuts."
+                    "Choose Double Tap or Triple Tap, then choose Log Expense.",
+                    "The next tap asks how much and the category, then saves without opening Tapbook."
                 ])
                 guideCard(title: "Siri", systemImage: "waveform", steps: [
                     "Say “Log expense in Tapbook” or “Add expense in Tapbook”.",

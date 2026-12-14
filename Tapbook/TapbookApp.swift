@@ -25,7 +25,10 @@ struct TapbookApp: App {
                 .tint(Theme.text)
                 .onOpenURL { model.open($0) }
                 .onChange(of: scenePhase) { _, phase in
-                    if phase == .active { model.reload() }
+                    if phase == .active {
+                        model.reload()
+                        TapbookShortcuts.updateAppShortcutParameters()
+                    }
                 }
         }
     }

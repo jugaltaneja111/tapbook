@@ -41,18 +41,18 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > release-notes.md << 'EOF'
-          # Tapbook 1.1.0
+          # Tapbook 1.2.0
 
           Unsigned iPhone and iPad app. Sideloadly, Feather, ESign, or Flarestore signs it with your Apple ID.
 
           Download **Tapbook.ipa** from the assets below. Install steps are in the [README](https://github.com/jugaltaneja111/tapbook/blob/main/README.md).
 
-          1.1.0 matches Tappy’s layout more closely and adds in-settings categories. Add the logging shortcut from [this iCloud link](https://www.icloud.com/shortcuts/24900f61ad4e42b5b4a4b9b16412eb93). There is no account and no subscription.
+          Log an expense without opening Tapbook. Open Shortcuts, find **Tapbook → Log Expense**, and assign that action to Back Tap or the Action Button. There is no account and no subscription.
           EOF
-          if gh release view v1.1.0 >/dev/null 2>&1; then
-            gh release delete v1.1.0 --yes --cleanup-tag
+          if gh release view v1.2.0 >/dev/null 2>&1; then
+            gh release delete v1.2.0 --yes --cleanup-tag
           fi
-          gh release create v1.1.0 Tapbook.ipa build/LogExpense.shortcut \
+          gh release create v1.2.0 Tapbook.ipa build/LogExpense.shortcut \
             --target "${GITHUB_SHA}" \
-            --title "Tapbook 1.1.0" \
+            --title "Tapbook 1.2.0" \
             --notes-file release-notes.md

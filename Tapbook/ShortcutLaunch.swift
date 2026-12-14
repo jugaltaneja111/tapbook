@@ -1,10 +1,4 @@
 import SwiftUI
-import UIKit
-
-enum ShortcutLink {
-    /// Opens the iOS Add Shortcut preview. Nil falls back to the manual steps.
-    static let iCloudURL: URL? = URL(string: "https://www.icloud.com/shortcuts/24900f61ad4e42b5b4a4b9b16412eb93")
-}
 
 struct QuickLaunchSection: View {
     @Environment(AppModel.self) private var model
@@ -14,42 +8,38 @@ struct QuickLaunchSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 14) {
-                if !model.settings.shortcutInstalled {
-                    Text("Add the shortcut first")
-                        .font(.system(size: 20, weight: .bold))
-                    Text("The shortcut asks for the amount, category, and an optional note, then Tapbook saves it and the shortcut returns to the Home Screen.")
-                        .font(.subheadline)
-                        .foregroundStyle(Theme.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button(action: addShortcut) {
-                        Text("Add Shortcut")
-                            .font(.system(size: 17, weight: .semibold))
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 50)
-                            .foregroundStyle(.black)
-                            .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                Button("I've added it") {
-                    model.markShortcutInstalled()
-                }
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Theme.pace)
-                .frame(maxWidth: .infinity)
-            } else {
-                Text("Log Expense is ready to attach.")
+                Text(model.settings.shortcutInstalled ? "Log Expense is ready" : "Log without opening Tapbook")
+                    .font(.system(size: 20, weight: .bold))
+                Text("Open Shortcuts, find Tapbook, then Log Expense. Assign that action to Back Tap or the Action Button. Tapbook saves in the background.")
                     .font(.subheadline)
                     .foregroundStyle(Theme.secondary)
-                Button("Add Shortcut again", action: addShortcut)
-                    .font(.subheadline.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    guide = .backTap
+                } label: {
+                    Text("Back Tap steps")
+                        .font(.system(size: 17, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 50)
+                        .foregroundStyle(.black)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                if !model.settings.shortcutInstalled {
+                    Button("I've added it") {
+                        model.markShortcutInstalled()
+                    }
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Theme.pace)
+                    .frame(maxWidth: .infinity)
+                }
+                Button("Use a link instead") {
+                    showingSteps = true
+                }
+                .font(.footnote)
+                .foregroundStyle(Theme.tertiary)
+                .frame(maxWidth: .infinity)
             }
-            Button("Build it manually") {
-                showingSteps = true
-            }
-            .font(.footnote)
-            .foregroundStyle(Theme.tertiary)
-            .frame(maxWidth: .infinity)
-        }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -95,14 +85,6 @@ struct QuickLaunchSection: View {
         }
         .padding(.vertical, 6)
     }
-
-    private func addShortcut() {
-        if let url = ShortcutLink.iCloudURL {
-            UIApplication.shared.open(url)
-        } else {
-            showingSteps = true
-        }
-    }
 }
 
 struct ShortcutRecipeSheet: View {
@@ -113,22 +95,18 @@ struct ShortcutRecipeSheet: View {
         NavigationStack {
             List {
                 Section {
-                    Text("Add Shortcut opens the iCloud preview. These are the same actions if you build it here instead.")
+                    Text("Log Expense is already in Shortcuts after you open Tapbook once. It asks how much, shows your categories, and saves without bringing Tapbook forward.")
                         .font(.subheadline)
                         .foregroundStyle(Theme.secondary)
                 }
-                Section("Actions, in order") {
-                    step(1, "Ask for Number, prompt “How much?”")
-                    step(2, "List, with your category names")
-                    step(3, "Choose from List, prompt “Category”")
-                    step(4, "Ask for Input, type Text, prompt “Note (optional)”")
-                    step(5, "URL Encode the note")
-                    step(6, "URL: tapbook://log?amount=[Provided Input]&category=[Chosen Item]&note=[URL Encoded Text]")
-                    step(7, "Open URLs")
-                    step(8, "Wait 1 second")
-                    step(9, "Go to Home Screen")
+                Section("Add the Tapbook action") {
+                    step(1, "Open the Shortcuts app.")
+                    step(2, "Find Tapbook, then tap Log Expense.")
+                    step(3, "The action asks “How much?”, then shows your categories, then “Note (optional)”.")
+                    step(4, "Other still needs a note. The wallet and date are optional and default to your default wallet and now.")
+                    step(5, "Assign Log Expense to Back Tap or the Action Button. Shortcuts runs it in the background.")
                 }
-                Section("Category names to put in the List") {
+                Section("Your categories") {
                     if categories.isEmpty {
                         Text("Add a category in Settings first.")
                     } else {
@@ -136,6 +114,17 @@ struct ShortcutRecipeSheet: View {
                             Text(name)
                         }
                     }
+                }
+                Section("Link fallback") {
+                    Text("A link still works if Shortcuts does not list Tapbook. It opens the app, saves when the amount and category are present, then you can go Home.")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.secondary)
+                    step(1, "Ask for Number, prompt “How much?”")
+                    step(2, "Choose from List, using your category names above, prompt “Category”")
+                    step(3, "Ask for Input, type Text, prompt “Note (optional)”")
+                    step(4, "URL Encode the note")
+                    step(5, "URL: tapbook://log?amount=[Provided Input]&category=[Chosen Item]&note=[URL Encoded Text]")
+                    step(6, "Open URLs")
                 }
             }
             .scrollContentBackground(.hidden)
@@ -179,24 +168,24 @@ enum LaunchGuide: String, Identifiable, Hashable {
         switch self {
         case .backTap:
             return [
-                "Add the Log Expense shortcut first.",
-                "Open Settings → Accessibility → Touch → Back Tap.",
+                "Open Tapbook once so Shortcuts can see Log Expense.",
+                "Open the Shortcuts app and find Tapbook → Log Expense.",
+                "On the iPhone: Settings → Accessibility → Touch → Back Tap.",
                 "Choose Double Tap or Triple Tap.",
-                "Under Shortcuts, tap Log Expense."
+                "Under Shortcuts, choose Log Expense. The next tap asks how much and the category, then saves without opening Tapbook."
             ]
         case .lockScreen:
             return [
                 "Touch and hold the Lock Screen, then tap Customize.",
-                "Tap the widget area and add Shortcuts.",
-                "Choose Log Expense.",
-                "Tap the widget to be asked how much, then Tapbook opens with that amount filled in."
+                "Add a Shortcuts widget.",
+                "Choose Tapbook’s Log Expense.",
+                "Tapping it asks for the amount and category and saves in the background."
             ]
         case .siri:
             return [
-                "Open the Shortcuts app and tap Log Expense.",
-                "Tap the info button, then Add to Siri.",
-                "Say the phrase you saved, for example “Log expense”.",
-                "Siri asks how much, then opens Tapbook with the amount filled in. You still pick the category and tap Save."
+                "Say “Log expense in Tapbook”.",
+                "Siri asks how much, then shows your categories, then an optional note.",
+                "Tapbook saves without coming to the front."
             ]
         }
     }

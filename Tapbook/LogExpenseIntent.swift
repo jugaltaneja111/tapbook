@@ -85,64 +85,57 @@ struct LogExpenseIntent: AppIntent {
 
     static var parameterSummary: some ParameterSummary {
         Summary("Log \(\.$amount) for \(\.$category)") {
-            \.$wallet
             \.$note
+            \.$wallet
+            \.$date
         }
     }
 
-    @Parameter(title: "Amount", description: "How much you spent.")
-    var amount: Double
+    @Parameter(title: "Amount", description: "How much you spent.", requestValueDialog: IntentDialog("How much?"))
+    var amount: Double?
 
-    @Parameter(title: "Category")
-    var category: CategoryEntity
+    @Parameter(title: "Category", requestValueDialog: IntentDialog("Category"))
+    var category: CategoryEntity?
+
+    @Parameter(title: "Note", requestValueDialog: IntentDialog("Note (optional)"))
+    var note: String?
 
     @Parameter(title: "Wallet", description: "Uses your default wallet when this is left empty.")
     var wallet: WalletEntity?
 
-    @Parameter(title: "Note")
-    var note: String?
+    @Parameter(title: "Date", description: "Uses the current time when this is left empty.")
+    var date: Date?
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        let message = try ExpenseLogger.commit(
-            amount: amount,
-            categoryID: category.id,
-            walletID: wallet?.id,
-            note: note
-        )
-        return .result(dialog: IntentDialog(stringLiteral: message))
-    }
-}
-
-enum ExpenseLogger {
-    static func commit(amount: Double, categoryID: String, walletID: String?, note: String?) throws -> String {
         let store = try StoreHub.openShared()
-        let settings = store.settings()
-        let scale = MoneyFormat.fractionDigits(for: settings.currencyCode)
-        let decimal = MoneyMath.decimal(from: amount, scale: scale)
-        guard decimal > 0 else {
-            throw StoreError.invalid("Enter an amount greater than zero.")
+        let resolvedAmount: Double
+        if let amount, amount > 0 {
+            resolvedAmount = amount
+        } else {
+            resolvedAmount = try await $amount.requestValue(IntentDialog("How much?"))
         }
-        let resolvedWallet = walletID ?? store.activeWalletID()
-        guard let resolvedWallet else {
-            throw StoreError.invalid("Add a wallet in Tapbook first.")
+        let resolvedCategory: CategoryEntity
+        if let category {
+            resolvedCategory = category
+        } else {
+            resolvedCategory = try await $category.requestValue(IntentDialog("Category"))
         }
-        guard store.categories().contains(where: { $0.id == categoryID }) else {
-            throw StoreError.invalid("That category is no longer in Tapbook.")
+        var noteText = note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let needsNote = resolvedCategory.name.compare("Other", options: .caseInsensitive) == .orderedSame
+        if needsNote && noteText.isEmpty {
+            noteText = try await $note.requestValue(IntentDialog("Note (optional)"))
+            noteText = noteText.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        let draft = TransactionDraft(
-            walletID: resolvedWallet,
-            categoryID: categoryID,
-            amount: decimal,
-            isCredit: false,
-            note: note ?? "",
-            occurredAt: Date(),
-            source: TransactionSource.siri
+        let message = try ExpenseLogger.commit(
+            amount: resolvedAmount,
+            categoryID: resolvedCategory.id,
+            walletID: wallet?.id,
+            note: noteText,
+            occurredAt: date,
+            store: store
         )
-        _ = try store.addTransaction(draft)
-        StoreSync.publish(store.widgetSnapshot(now: Date(), calendar: Calendars.expense()))
         WidgetCenter.shared.reloadAllTimelines()
-        let name = store.categories().first { $0.id == categoryID }?.name ?? "Tapbook"
-        return "Logged \(MoneyFormat.currency(decimal, code: settings.currencyCode)) to \(name)"
+        return .result(dialog: IntentDialog(stringLiteral: message))
     }
 }
 
