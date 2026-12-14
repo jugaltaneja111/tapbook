@@ -13,6 +13,10 @@ struct SetupGuideView: View {
                     "Choose Double Tap or Triple Tap, then choose Log Expense.",
                     "Leave Amount, Category and Note empty. Tapbook asks in that order, then saves silently. Other requires a note. Cancel stops the save."
                 ])
+                guideCard(title: "Log Calculated Expense", systemImage: "plus.forwardslash.minus", steps: [
+                    "In Shortcuts, choose Tapbook → Log Calculated Expense. Leave Expression, Category and Note empty.",
+                    "Type 250 + 180 - 30 or a single amount. Use a decimal point without commas. Pick a category and enter your note as usual."
+                ])
                 guideCard(title: "Siri", systemImage: "waveform", steps: [
                     "Say “Log expense in Tapbook” or “Add expense in Tapbook”.",
                     "Siri asks for the amount, category and note. Leave the wallet empty to use your default.",

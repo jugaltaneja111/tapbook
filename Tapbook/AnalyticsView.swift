@@ -38,6 +38,13 @@ struct AnalyticsView: View {
             .padding(.bottom, 28)
         }
         .readable(maxWidth: 560)
+        .overlay {
+            GeometryReader { proxy in
+                Theme.background
+                    .frame(height: proxy.safeAreaInsets.top)
+                    .offset(y: -proxy.safeAreaInsets.top)
+            }.allowsHitTesting(false)
+        }
         .onChange(of: selectedMonth) { _, month in
             guard let month, let bar = snapshot.bars.first(where: { $0.monthNumber == month }) else { return }
             drill = Drill(id: "\(bar.id)", title: bar.name, range: bar.range, categoryID: nil)
@@ -132,7 +139,7 @@ struct AnalyticsView: View {
     }
 
     private func budgetCard(_ snapshot: AnalyticsSnapshot) -> some View {
-        let value = snapshot.budget == nil ? "—" : money(snapshot.budgetLeft ?? 0)
+        let value = snapshot.budget == nil ? "Not set" : money(snapshot.budgetLeft ?? 0)
         let progress = Analytics.progress(net: snapshot.spent, budget: snapshot.budget)
         return summaryCard(
             title: "Budget left",

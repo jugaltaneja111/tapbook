@@ -636,6 +636,16 @@ final class TapbookTests: XCTestCase {
         XCTAssertEqual(draft.categoryID, health.id)
     }
 
+    func testShortcutCalculation() throws {
+        XCTAssertEqual(try ShortcutCalculation.amount("250 + 180 − 30", digits: 2), 400)
+        XCTAssertEqual(try ShortcutCalculation.amount("0.1+0.2", digits: 2), 0.3)
+        XCTAssertEqual(try ShortcutCalculation.amount(" 120 ", digits: 0), 120)
+        XCTAssertThrowsError(try ShortcutCalculation.amount("1.2", digits: 0))
+        for input in ["", "2-", "1++2", "1 2", "3-3", "1-2", "1.005", "2*3", "12,500", "1e5", "."] {
+            XCTAssertThrowsError(try ShortcutCalculation.amount(input, digits: 2))
+        }
+    }
+
     func testShortcutNoteAndWalletValidation() throws {
         let store = try makeStore()
         let now = Date()

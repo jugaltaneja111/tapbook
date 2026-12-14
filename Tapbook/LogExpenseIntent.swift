@@ -145,6 +145,74 @@ struct LogExpenseIntent: AppIntent {
     }
 }
 
+struct CalculatedExpenseIntent: AppIntent {
+    static var title: LocalizedStringResource = "Log Calculated Expense"
+    static var description = IntentDescription("Enter an amount or add and subtract amounts before logging.")
+    static var openAppWhenRun: Bool = false
+    static var isDiscoverable: Bool = true
+    static var authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("Log \(\.$expression) for \(\.$category) · \(\.$note)") {
+            \.$wallet
+            \.$date
+        }
+    }
+
+    @Parameter(title: "Expression", description: "For example, 250 + 180 - 30")
+    var expression: String?
+
+    @Parameter(title: "Category")
+    var category: CategoryEntity?
+
+    @Parameter(title: "Note")
+    var note: String?
+
+    @Parameter(title: "Wallet", description: "Uses your default wallet when this is left empty.")
+    var wallet: WalletEntity?
+
+    @Parameter(title: "Date", description: "Uses the current time when this is left empty.")
+    var date: Date?
+
+    func perform() async throws -> some IntentResult {
+        let store = try StoreHub.openShared()
+        let input: String
+        if let expression, !expression.isEmpty {
+            input = expression
+        } else {
+            input = try await $expression.requestValue(IntentDialog("Amount or calculation (250 + 180 - 30)"))
+        }
+        let resolvedAmount = try ShortcutCalculation.amount(input, digits: MoneyFormat.fractionDigits(for: store.settings().currencyCode))
+        let resolvedCategory: CategoryEntity
+        if let category {
+            resolvedCategory = category
+        } else {
+            resolvedCategory = try await $category.requestValue(IntentDialog("Category"))
+        }
+        // A cancelled prompt must stop the action before any write.
+        let supplied = note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let needsNote = resolvedCategory.name.caseInsensitiveCompare("Other") == .orderedSame
+        let noteText: String
+        if supplied.isEmpty {
+            let prompt: IntentDialog = needsNote ? "Add a note for Other" : "Note (optional)"
+            noteText = try await $note.requestValue(prompt)
+        } else {
+            noteText = supplied
+        }
+        try Task.checkCancellation()
+        try ExpenseLogger.commit(
+            amount: resolvedAmount,
+            categoryID: resolvedCategory.id,
+            walletID: wallet?.id,
+            note: noteText,
+            occurredAt: date,
+            store: store
+        )
+        WidgetCenter.shared.reloadAllTimelines()
+        return .result()
+    }
+}
+
 struct TapbookShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
@@ -156,6 +224,12 @@ struct TapbookShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Log Expense",
             systemImageName: "plus.circle.fill"
+        )
+        AppShortcut(
+            intent: CalculatedExpenseIntent(),
+            phrases: ["Log calculated expense in \(.applicationName)"],
+            shortTitle: "Log Calculated Expense",
+            systemImageName: "plus.forwardslash.minus"
         )
     }
 }

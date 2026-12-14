@@ -24,7 +24,12 @@ struct HistoryView: View {
                 ScreenHeader(title: "Expenses", subtitle: scopeSubtitle(transactions))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
-                FilterPills(options: HistoryScope.allCases, selection: scope, title: \.title) { scope = $0 }
+                Picker("Period", selection: $scope) {
+                    ForEach(HistoryScope.allCases) { option in
+                        Text(option.title.replacingOccurrences(of: "This ", with: "")).tag(option)
+                    }
+                }
+                .pickerStyle(.segmented)
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                 HStack(spacing: 8) {

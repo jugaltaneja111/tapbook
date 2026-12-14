@@ -77,8 +77,16 @@ struct LogView: View {
                     .accessibilityLabel("Amount \(amountText)")
                     categoryRow
                     dateRow
-                    HStack { noteRow; creditButton }
-                    noteRow
+                    HStack(spacing: 12) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "note.text").foregroundStyle(Theme.secondary)
+                            noteRow
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 44)
+                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
+                        creditButton
+                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
@@ -220,7 +228,7 @@ struct LogView: View {
 
     private var noteRow: some View {
         VStack(alignment: .leading, spacing: 4) {
-            TextField(needsNote ? "What was this?" : "+ add note", text: $noteText)
+            TextField(needsNote ? "What was this?" : "Add note", text: $noteText)
                 .focused($noteFocused)
                 .font(.system(size: 16))
                 .foregroundStyle(Theme.text)
