@@ -14,6 +14,30 @@ final class TapbookTests: XCTestCase {
         super.tearDown()
     }
 
+    func testCategorySymbolPreservesWholeEmoji() {
+        for symbol in ["⛽", "🧑🏽‍🍳", "🇮🇳", "1️⃣", "❤️"] {
+            XCTAssertEqual(CategorySymbol.first(in: "abc " + symbol + "🍎"), symbol)
+        }
+        XCTAssertNil(CategorySymbol.first(in: "123 #* hello"))
+    }
+
+    func testEditingSeededAndCustomEmojiKeepsEarlierExpenses() throws {
+        let store = try makeStore()
+        let custom = try store.addCategory(name: "Road trips", emoji: "🚕", colorHex: "62768F")
+        let ids = store.categories().map(\.id)
+        for id in [SeedID.food, custom.id] {
+            let entry = try store.addTransaction(sample(amount: 10, category: id, date: date(2025, 3, 5)))
+            var category = try XCTUnwrap(store.categories().first { $0.id == id })
+            category.emoji = "🧑🏽‍🍳"
+            try store.updateCategory(category)
+            XCTAssertEqual(store.categories().first { $0.id == id }?.emoji, category.emoji)
+            XCTAssertEqual(store.categories().map(\.id), ids)
+            let stored = try XCTUnwrap(store.transaction(id: entry.id))
+            XCTAssertEqual(stored.categoryID, id)
+            XCTAssertEqual(stored.amount, 10)
+        }
+    }
+
     func testFreshStoreSeedsWalletsCategoriesAndINR() throws {
         let store = try makeStore()
         XCTAssertEqual(store.schemaVersion(), 2)

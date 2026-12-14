@@ -33,3 +33,17 @@ struct DisplayMetrics {
         return palette.min { (counts[$0]?.count ?? 0) < (counts[$1]?.count ?? 0) } ?? "4C8DFF"
     }
 }
+
+enum CategorySymbol {
+    // Iterate grapheme clusters so flags, families and skin tones stay intact.
+    static func first(in input: String) -> String? {
+        for character in input {
+            let scalars = character.unicodeScalars
+            guard let base = scalars.first, base.properties.isEmoji else { continue }
+            if base.properties.isEmojiPresentation || scalars.contains(where: { $0.value == 0xFE0F || $0.value == 0x20E3 }) {
+                return String(character)
+            }
+        }
+        return nil
+    }
+}

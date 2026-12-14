@@ -16,6 +16,7 @@ private enum SettingsRoute: Hashable {
 }
 
 struct SettingsView: View {
+    @Environment(\.colorScheme) private var scheme
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @AppStorage("tapbook.appearance") private var appearanceMode = "system"
@@ -37,40 +38,15 @@ struct SettingsView: View {
         @Bindable var model = model
         NavigationStack {
             List {
-                Section("Appearance") {
-                    Picker("Theme", selection: $appearanceMode) {
-                        Text("System").tag("system")
-                        Text("Light").tag("light")
-                        Text("Dark").tag("dark")
-                    }
-                    .pickerStyle(.segmented)
-                }
-                Section {
-                    NavigationLink {
-                        List { BookPreferences() }
-                            .navigationTitle("Preferences")
-                            .navigationBarTitleDisplayMode(.inline)
-                    } label: {
-                        Label("Shortcuts, accent & privacy", systemImage: "slider.horizontal.3")
-                    }
-                }
-                Section {
-                    Toggle(isOn: $walletLabels) { Label("Wallet labels in History", systemImage: "wallet.pass") }
-                    Toggle(isOn: $calculator) { Label("Calculator row", systemImage: "plus.forwardslash.minus") }
-                    Toggle(isOn: $showRing) { Label("Category chart", systemImage: "chart.pie") }
-                } header: {
-                    Text("Display & entry")
-                } footer: {
-                    Text("Touch and hold an entry in History to favourite it or repeat it. Tap the star on Tap to reuse favourites. Changes are saved only when you press Save.")
-                }
                 Section("Currency") {
                     NavigationLink(value: SettingsRoute.currency) {
                         LabeledContent("Currency") {
                             Text("\(CurrencyCatalog.symbol(for: model.settings.currencyCode)) \(CurrencyCatalog.name(for: model.settings.currencyCode))")
-                                .foregroundStyle(Theme.secondary)
+                                .font(.subheadline).foregroundStyle(Theme.secondary)
                         }
                     }
                 }
+                .listRowBackground(Theme.card)
                 Section {
                     Button { editingBudget = true } label: {
                         labeledRow("Monthly Budget", value: budgetLabel)
@@ -85,24 +61,32 @@ struct SettingsView: View {
                 } header: {
                     Text("Budget")
                 } footer: {
-                    Text("Budget and monthly totals reset on this day. Day 28 stays valid in February.")
+                    Text("Monthly totals reset on the first day of each cycle.")
                 }
+                .listRowBackground(Theme.card)
                 Section {
                     ForEach(model.categories) { category in
                         HStack(spacing: 12) {
                             Button { editingCategory = category } label: {
                                 HStack(spacing: 12) {
-                                    Text(category.emoji)
+                                    Text(category.emoji).font(.title2)
                                     Text(category.name)
                                         .foregroundStyle(Theme.text)
                                     Spacer()
+                                    if !reorderingCategories {
+                                        Image(systemName: "pencil").font(.subheadline).foregroundStyle(.secondary)
+                                    }
                                 }
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel("Edit \(category.name), \(category.emoji)")
                             Button { deletingCategory = category } label: {
                                 Image(systemName: "xmark")
                                     .font(.system(size: 14, weight: .bold))
                                     .foregroundStyle(Theme.destructive)
+                                    .frame(width: 44, height: 44).contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("Delete \(category.name)")
@@ -130,22 +114,53 @@ struct SettingsView: View {
                         .textCase(nil)
                     }
                 } footer: {
-                    Text("Tap to edit an emoji or colour. Drag to change the order on Tap. Open Tapbook after changes to refresh Shortcuts.")
+                    Text("Tap a category to change its emoji, name or colour.")
                 }
-                Section("Quick launch") {
-                    QuickLaunchSection()
-                }
+                .listRowBackground(Theme.card)
                 Section("Wallets") {
                     NavigationLink(value: SettingsRoute.wallets) {
                         LabeledContent("Wallets", value: "\(model.activeWallets.count)")
                     }
                 }
+                .listRowBackground(Theme.card)
+                Section("Appearance") {
+                    Picker("Theme", selection: $appearanceMode) {
+                        Text("System").tag("system")
+                        Text("Light").tag("light")
+                        Text("Dark").tag("dark")
+                    }
+                    .pickerStyle(.segmented)
+                }
+                .listRowBackground(Theme.card)
+                Section {
+                    Toggle(isOn: $walletLabels) { Label("Wallet labels in History", systemImage: "wallet.pass") }
+                    Toggle(isOn: $calculator) { Label("Calculator row", systemImage: "plus.forwardslash.minus") }
+                    Toggle(isOn: $showRing) { Label("Category chart", systemImage: "chart.pie") }
+                } header: {
+                    Text("Display & entry")
+                }
+                .listRowBackground(Theme.card)
+                Section {
+                    NavigationLink {
+                        List { BookPreferences() }
+                            .navigationTitle("Preferences")
+                            .navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        Text("Shortcuts, accent & privacy")
+                    }
+                }
+                .listRowBackground(Theme.card)
+                Section("Quick launch") {
+                    QuickLaunchSection()
+                }
+                .listRowBackground(Theme.card)
                 Section("Backup & export") {
                     Button("Export CSV") { shareExport() }
                     NavigationLink("Export a date range", value: SettingsRoute.export)
                     Button("Back up to a file") { shareBackup() }
                     Button("Restore from a file") { importing = true }
                 }
+                .listRowBackground(Theme.card)
                 Section("About") {
                     LabeledContent("Version", value: versionText)
                     LabeledContent("Storage", value: model.storage.mode.title)
@@ -157,14 +172,23 @@ struct SettingsView: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
+                .listRowBackground(Theme.card)
             }
+            .listSectionSpacing(18)
+            .environment(\.defaultMinListRowHeight, 56)
+            .font(.body.weight(.semibold))
             .scrollContentBackground(.hidden)
-            .background(Theme.background)
+            .background((scheme == .dark ? Color.black : Theme.background).ignoresSafeArea())
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { dismiss() } label: {
+                        Image(systemName: "chevron.left").font(.headline).foregroundStyle(Theme.text)
+                    }.accessibilityLabel("Back")
+                }
+                ToolbarItem(placement: .principal) {
+                    Text("Settings").font(.title.bold()).accessibilityAddTraits(.isHeader)
                 }
             }
             .navigationDestination(for: SettingsRoute.self) { route in
@@ -240,7 +264,7 @@ struct SettingsView: View {
         HStack {
             Text(title).foregroundStyle(Theme.text)
             Spacer()
-            Text(value).foregroundStyle(Theme.secondary)
+            Text(value).font(.subheadline).foregroundStyle(Theme.secondary)
             Image(systemName: "chevron.right")
                 .font(.caption.weight(.bold))
                 .foregroundStyle(Theme.tertiary)
