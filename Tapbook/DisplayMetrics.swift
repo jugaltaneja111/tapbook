@@ -77,3 +77,44 @@ struct TapTemplate: Identifiable, Codable {
     let credit: Bool
     let note: String
 }
+
+struct SpendingInsights {
+    let days: [Date: Decimal]
+    let highest: Date?
+    let largest: Transaction?
+
+    init(_ rows: [Transaction], calendar: Calendar) {
+        var totals: [Date: Decimal] = [:]
+        for row in rows {
+            totals[calendar.startOfDay(for: row.occurredAt), default: 0] += Analytics.signed(row)
+        }
+        days = totals
+        highest = totals.keys.filter { totals[$0, default: 0] > 0 }.max {
+            let a = totals[$0, default: 0], b = totals[$1, default: 0]
+            return a == b ? $0 < $1 : a < b
+        }
+        largest = rows.filter { !$0.isCredit }.max { $0.amount < $1.amount }
+    }
+
+    static func interval(_ from: Date, _ through: Date, calendar: Calendar) -> DateRange {
+        let last = calendar.startOfDay(for: max(from, through))
+        return DateRange(start: calendar.startOfDay(for: min(from, through)),
+                         end: calendar.date(byAdding: .day, value: 1, to: last) ?? through)
+    }
+
+    static func cycles(endingIn range: DateRange, startDay: Int, calendar: Calendar) -> [DateRange] {
+        var result = [range]
+        var cursor = range.start
+        for _ in 1...5 {
+            let prior = BudgetCycle.previous(containing: cursor, startDay: startDay, calendar: calendar)
+            result.insert(prior, at: 0)
+            cursor = prior.start
+        }
+        return result
+    }
+
+    static func budgetKey(code: String, wallet: String?, category: String) -> String {
+        let scope = wallet.map { "wallet." + $0 } ?? "overall"
+        return "categoryLimit.\(code).\(scope).\(category)"
+    }
+}

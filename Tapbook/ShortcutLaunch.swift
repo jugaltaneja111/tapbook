@@ -222,7 +222,7 @@ struct TapBookMark: View {
 }
 
 struct ShortcutInstallButton: View {
-    static let link = URL(string: "https://www.icloud.com/shortcuts/65f157e2695b4fa79e6b093552f69a1c")!
+    static let link = URL(string: "https://www.icloud.com/shortcuts/9a2318b3a313404a932a2882ace0db6a")!
     @Environment(\.openURL) private var openURL
     @State private var failed = false
 

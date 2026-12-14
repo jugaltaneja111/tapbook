@@ -18,6 +18,10 @@ struct AnalyticsView: View {
     @State private var walletID: String?
     @State private var selectedMonth: Int?
     @State private var drill: Drill?
+    @State private var custom: DateRange?
+    @State private var choosingDates = false
+    @State private var from = Date()
+    @State private var through = Date()
 
     var body: some View {
         NavigationStack {
@@ -38,23 +42,58 @@ struct AnalyticsView: View {
 
     private var spending: some View {
         let _ = model.revision
-        let snapshot = model.analytics(period: period, walletID: walletID, now: anchor)
+        let snapshot = currentSnapshot()
+        let rows = model.transactions(in: snapshot.range, walletID: walletID, categoryID: nil)
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 ScreenHeader(title: "Spending", subtitle: nil)
-                FilterPills(options: AnalyticsPeriod.allCases, selection: period, title: \.title) { choice in
-                    period = choice
-                    offset = 0
+                if custom == nil {
+                    FilterPills(options: AnalyticsPeriod.allCases, selection: period, title: \.title) { choice in
+                        period = choice
+                        offset = 0
+                    }
+                    periodControl(snapshot)
+                } else {
+                    HStack {
+                        walletMenu
+                        Spacer()
+                        Button("Return to periods") { custom = nil }
+                    }
                 }
-                periodControl(snapshot)
-                summaryGrid(snapshot)
-                if offset == 0, period == .month, let left = snapshot.budgetLeft, let budget = snapshot.budget, budget > 0 {
-                    dailyLimit(left, end: snapshot.range.end)
+                Button {
+                    from = min(snapshot.range.start, Date())
+                    through = min(snapshot.range.end.addingTimeInterval(-1), Date())
+                    choosingDates = true
+                } label: {
+                    Label(custom == nil ? "Custom dates" : rangeLabel(snapshot.range), systemImage: "calendar")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(Theme.card, in: Capsule())
                 }
-                if period == .year {
-                    yearChart(snapshot)
+                if custom != nil {
+                    HStack {
+                        summaryCard(title: "Net spent", value: money(snapshot.spent), detail: nil, progress: nil, over: false)
+                        summaryCard(title: "Daily average", value: money(snapshot.dailyAverage), detail: nil, progress: nil, over: false)
+                    }
+                } else {
+                    summaryGrid(snapshot)
+                    if offset == 0, period == .month, let left = snapshot.budgetLeft, let budget = snapshot.budget, budget > 0 {
+                        dailyLimit(left, end: snapshot.range.end)
+                    }
+                    if period == .year { yearChart(snapshot) }
                 }
                 categorySection(snapshot)
+                if custom == nil && period == .month {
+                    MonthlyReview(snapshot: snapshot, walletID: walletID) { range in
+                        drill = Drill(id: rangeLabel(range), title: "Spending", range: range, categoryID: nil)
+                    }
+                }
+                SpendingCalendar(range: snapshot.range, rows: rows) { date in
+                    let day = SpendingInsights.interval(date, date, calendar: Calendars.expense())
+                    let title = date.formatted(date: .abbreviated, time: .omitted)
+                    drill = Drill(id: title, title: title, range: day, categoryID: nil)
+                }
+                .id(snapshot.range.start.timeIntervalSince1970.description + "-" + snapshot.range.end.timeIntervalSince1970.description)
             }
             .padding(.horizontal, 20)
             .padding(.top, 8)
@@ -68,11 +107,44 @@ struct AnalyticsView: View {
                     .offset(y: -proxy.safeAreaInsets.top)
             }.allowsHitTesting(false)
         }
+        .sheet(isPresented: $choosingDates) {
+            NavigationStack {
+                Form {
+                    DatePicker("From", selection: $from, in: ...Date(), displayedComponents: .date)
+                    DatePicker("Through", selection: $through, in: from...max(from, Date()), displayedComponents: .date)
+                }
+                .onChange(of: from) { if through < from { through = from } }
+                .navigationTitle("Custom dates")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { choosingDates = false } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Apply") {
+                            custom = SpendingInsights.interval(from, through, calendar: Calendars.expense())
+                            choosingDates = false
+                        }
+                    }
+                }
+            }.presentationDetents([.medium, .large])
+        }
         .onChange(of: selectedMonth) { _, month in
             guard let month, let bar = snapshot.bars.first(where: { $0.monthNumber == month }) else { return }
             drill = Drill(id: "\(bar.id)", title: bar.name, range: bar.range, categoryID: nil)
             selectedMonth = nil
         }
+    }
+
+    private func currentSnapshot() -> AnalyticsSnapshot {
+        guard let range = custom else {
+            return model.analytics(period: period, walletID: walletID, now: anchor)
+        }
+        let rows = model.transactions(in: range, walletID: walletID, categoryID: nil)
+        let net = Analytics.net(of: rows)
+        let days = max(1, range.dayCount(calendar: Calendars.expense()))
+        return AnalyticsSnapshot(spent: net, budget: nil, budgetLeft: nil,
+            dailyAverage: MoneyMath.round(net / Decimal(days)), projected: net, previousSpent: nil,
+            categories: Analytics.categories(transactions: rows, categoryOrder: model.categories),
+            bars: [], range: range, showsBudget: false, showsProjection: false, comparisonTitle: "")
     }
 
     private var anchor: Date {
