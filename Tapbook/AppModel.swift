@@ -24,12 +24,16 @@ final class AppModel {
     var categories: [Category] = []
     var settings = AppSettings.fresh
     var revision = 0
+    var todayRequest: UUID?
     var tab: AppTab = .log
     var showingSettings = false
     var banner: BannerState?
+    var repeatDraft: Transaction?
     var logSeed = LogSeed()
     var logSeedID = UUID()
     var loadError: String?
+    var favouritePicker = false
+    private var undoAddition: Transaction?
     private var undoTransaction: Transaction?
     private var lastAutoSaveKey: String?
     private var lastAutoSaveAt: Date?
@@ -65,11 +69,38 @@ final class AppModel {
         settings = store.settings()
         let snapshot = store.widgetSnapshot(now: Date(), calendar: Calendars.expense())
         StoreSync.publish(snapshot)
-        WidgetCenter.shared.reloadAllTimelines()
+        publishOptions()
         revision += 1
     }
 
+    func publishOptions() {
+        let prefs = UserDefaults.standard
+        let options = WidgetOptions(hidden: prefs.object(forKey: "hideWidget") as? Bool ?? true,
+            todayOnly: prefs.bool(forKey: "todayOnly"),
+            accent: prefs.string(forKey: "accent") ?? "Mint",
+            appearance: prefs.string(forKey: "tapbook.appearance") ?? "system",
+            startDay: settings.cycleStartDay)
+        do {
+            let data = try JSONEncoder().encode(options)
+            KeychainVault.publishWidgetPreferences(data)
+            try data.write(to: WidgetOptions.url, options: .atomic)
+            WidgetCenter.shared.reloadAllTimelines()
+        } catch { show(error) }
+    }
+
     func open(_ url: URL) {
+        if url.scheme == "tapbook", url.host == "today" {
+            showingSettings = false
+            favouritePicker = false
+            todayRequest = UUID()
+            tab = .history
+            return
+        }
+        if url.scheme == "tapbook", url.host == "favourites" {
+            tab = .log
+            favouritePicker = true
+            return
+        }
         guard let handoff = LogLink.handoff(url, categories: categories, wallets: allWallets) else { return }
         switch handoff {
         case let .prefill(seed):
@@ -98,6 +129,8 @@ final class AppModel {
     func dismissBanner() {
         banner = nil
     }
+
+    func savedEntry(_ id: String) -> Transaction? { store?.transaction(id: id) }
 
     func wallet(id: String) -> Wallet? {
         allWallets.first { $0.id == id }
@@ -170,9 +203,10 @@ final class AppModel {
         let transaction = try store.addTransaction(draft)
         let name = categories.first { $0.id == draft.categoryID }?.name ?? "expense"
         reload()
-        let formatted = MoneyFormat.currency(transaction.amount, code: settings.currencyCode)
+        undoAddition = store.transaction(id: transaction.id)
+        let formatted = UserDefaults.standard.bool(forKey: "mask") ? "••••" : MoneyFormat.currency(transaction.amount, code: settings.currencyCode)
         let title = transaction.isCredit ? "Credit saved" : "Saved"
-        banner = BannerState(message: "\(title) \(formatted) · \(name)", canUndo: false)
+        banner = BannerState(message: "\(title) \(formatted) · \(name)", canUndo: true)
         return transaction
     }
 
@@ -185,14 +219,26 @@ final class AppModel {
 
     func deleteTransaction(id: String) {
         guard let store, let removed = try? store.deleteTransaction(id: id) else { return }
+        undoAddition = nil
         undoTransaction = removed
         banner = BannerState(message: "Expense deleted", canUndo: true)
         reload()
     }
 
     func undoDelete() {
+        guard banner?.canUndo == true else { return }
+        if let item = undoAddition, let store {
+            undoAddition = nil
+            guard store.transaction(id: item.id) == item else { dismissBanner(); return }
+            do {
+                _ = try store.deleteTransaction(id: item.id)
+                reload()
+                banner = BannerState(message: "Save undone", canUndo: false)
+            } catch { show(error) }
+            return
+        }
         guard let store, let transaction = undoTransaction else { return }
-        try? store.restore(transaction)
+        do { try store.restore(transaction) } catch { show(error); return }
         undoTransaction = nil
         banner = BannerState(message: "Restored", canUndo: false)
         reload()

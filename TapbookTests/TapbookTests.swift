@@ -14,6 +14,30 @@ final class TapbookTests: XCTestCase {
         super.tearDown()
     }
 
+    func testCategorySymbolPreservesWholeEmoji() {
+        for symbol in ["⛽", "🧑🏽‍🍳", "🇮🇳", "1️⃣", "❤️"] {
+            XCTAssertEqual(CategorySymbol.first(in: "abc " + symbol + "🍎"), symbol)
+        }
+        XCTAssertNil(CategorySymbol.first(in: "123 #* hello"))
+    }
+
+    func testEditingSeededAndCustomEmojiKeepsEarlierExpenses() throws {
+        let store = try makeStore()
+        let custom = try store.addCategory(name: "Road trips", emoji: "🚕", colorHex: "62768F")
+        let ids = store.categories().map(\.id)
+        for id in [SeedID.food, custom.id] {
+            let entry = try store.addTransaction(sample(amount: 10, category: id, date: date(2025, 3, 5)))
+            var category = try XCTUnwrap(store.categories().first { $0.id == id })
+            category.emoji = "🧑🏽‍🍳"
+            try store.updateCategory(category)
+            XCTAssertEqual(store.categories().first { $0.id == id }?.emoji, category.emoji)
+            XCTAssertEqual(store.categories().map(\.id), ids)
+            let stored = try XCTUnwrap(store.transaction(id: entry.id))
+            XCTAssertEqual(stored.categoryID, id)
+            XCTAssertEqual(stored.amount, 10)
+        }
+    }
+
     func testFreshStoreSeedsWalletsCategoriesAndINR() throws {
         let store = try makeStore()
         XCTAssertEqual(store.schemaVersion(), 2)
@@ -636,6 +660,61 @@ final class TapbookTests: XCTestCase {
         XCTAssertEqual(draft.categoryID, health.id)
     }
 
+    func testAmountGroupingPreservesTypedDecimals() {
+        XCTAssertEqual(MoneyFormat.entry("12345678.00", code: "INR"), "1,23,45,678.00")
+        XCTAssertEqual(MoneyFormat.entry("1234.", code: "INR"), "1,234.")
+        XCTAssertEqual(MoneyFormat.entry("1234", code: "USD"), "1234")
+    }
+
+    func testWalletPromptPolicy() {
+        let ids = ["cash", "bank"]
+        XCTAssertEqual(WalletChoice.resolve(fixed: nil, active: ids, ask: true), .choose)
+        XCTAssertEqual(WalletChoice.resolve(fixed: nil, active: ids, ask: false), .use(nil))
+        XCTAssertEqual(WalletChoice.resolve(fixed: "bank", active: ids, ask: true), .use("bank"))
+        XCTAssertEqual(WalletChoice.resolve(fixed: nil, active: ["cash"], ask: true), .use("cash"))
+        XCTAssertEqual(WalletChoice.resolve(fixed: nil, active: [], ask: true), .unavailable)
+        XCTAssertEqual(WalletChoice.resolve(fixed: "old", active: ids, ask: true), .unavailable)
+    }
+
+    func testChosenWalletPersistsForShortcut() throws {
+        let store = try makeStore()
+        let wallets = store.wallets(includeArchived: false)
+        let selected = try XCTUnwrap(wallets.first { $0.id != store.activeWalletID() })
+        try ExpenseLogger.commit(amount: 52, categoryID: SeedID.food, walletID: selected.id, note: "Tea", store: store)
+        let saved = store.transactions(range: nil, walletID: nil, categoryID: nil, search: nil)
+        XCTAssertEqual(saved.count, 1)
+        XCTAssertEqual(saved.first?.walletID, selected.id)
+        XCTAssertEqual(saved.first?.note, "Tea")
+    }
+
+    func testWidgetCycleRollover() {
+        XCTAssertEqual(WidgetOptions.remainingDays(now: date(2024, 2, 29), day: 1, calendar: calendar), 1)
+        XCTAssertEqual(WidgetOptions.remainingDays(now: date(2024, 3, 4), day: 5, calendar: calendar), 1)
+        XCTAssertTrue(WidgetOptions().hidden)
+    }
+
+    func testShortcutCalculation() throws {
+        XCTAssertEqual(try ShortcutCalculation.amount("250 + 180 − 30", digits: 2), 400)
+        XCTAssertEqual(try ShortcutCalculation.amount("0.1+0.2", digits: 2), 0.3)
+        XCTAssertEqual(try ShortcutCalculation.amount(" 120 ", digits: 0), 120)
+        XCTAssertThrowsError(try ShortcutCalculation.amount("1.2", digits: 0))
+        for input in ["", "2-", "1++2", "1 2", "3-3", "1-2", "1.005", "2*3", "12,500", "1e5", "."] {
+            XCTAssertThrowsError(try ShortcutCalculation.amount(input, digits: 2))
+        }
+    }
+
+    func testShortcutNoteAndWalletValidation() throws {
+        let store = try makeStore()
+        let now = Date()
+        try ExpenseLogger.commit(amount: 25, categoryID: SeedID.food, note: "  ", now: now, store: store)
+        try ExpenseLogger.commit(amount: 25, categoryID: SeedID.food, note: "  tea  ", now: now, store: store)
+        XCTAssertThrowsError(try ExpenseLogger.commit(amount: 25, categoryID: SeedID.food, walletID: "missing", store: store))
+        XCTAssertThrowsError(try ExpenseLogger.commit(amount: 25, categoryID: "missing", store: store))
+        let rows = store.transactions(range: nil, walletID: nil, categoryID: nil, search: nil)
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertTrue(rows.contains { $0.note == "tea" })
+    }
+
     func testIntentSaveWritesOnceUsesTheDefaultWalletAndRequiresANoteForOther() throws {
         let store = try makeStore()
         let now = Date(timeIntervalSince1970: 1_700_000_000)
@@ -722,6 +801,60 @@ final class TapbookTests: XCTestCase {
         XCTAssertEqual(summary.daysInPeriod, 7)
         XCTAssertEqual(summary.dailyAverage, 30)
         XCTAssertEqual(summary.projected, 210)
+    }
+
+    func testFilteredDisplayMetrics() throws {
+        let store = try makeStore()
+        let day = date(2025, 3, 5)
+        _ = try store.addTransaction(sample(amount: 60, date: day))
+        _ = try store.addTransaction(sample(amount: 90, date: day))
+        _ = try store.addTransaction(sample(amount: 20, credit: true, date: day))
+        _ = try store.addTransaction(sample(amount: 500, wallet: SeedID.bank, date: day))
+        let rows = store.transactions(range: nil, walletID: SeedID.cash, categoryID: nil, search: nil)
+        let summary = DisplayMetrics(rows)
+        XCTAssertEqual(summary.net, 130)
+        XCTAssertEqual(summary.net, Analytics.net(of: rows))
+        XCTAssertEqual(summary.gross, 150)
+        XCTAssertEqual(summary.credits, 20)
+        XCTAssertEqual(summary.count, 3)
+        XCTAssertEqual(summary.average, 75)
+        XCTAssertNil(DisplayMetrics([]).average)
+        XCTAssertNil(DisplayMetrics(rows.filter(\.isCredit)).average)
+    }
+
+    func testPreviousCycleAnchorAcrossYear() {
+        let now = date(2026, 1, 3)
+        let anchor = DisplayMetrics.anchor(period: .month, offset: -1, day: 10, now: now, calendar: calendar)
+        XCTAssertTrue(calendar.isDate(anchor, inSameDayAs: date(2025, 12, 9)))
+        XCTAssertEqual(DisplayMetrics.anchor(period: .month, offset: 0, day: 10, now: now, calendar: calendar), now)
+    }
+
+    func testColourSuggestionsUseLeastUsed() {
+        XCTAssertEqual(DisplayMetrics.suggestedColor(["AA", "BB"], used: ["aa"]), "BB")
+        XCTAssertEqual(DisplayMetrics.suggestedColor(["AA", "BB"], used: ["AA", "BB", "BB"]), "AA")
+    }
+
+    func testTodayWidgetPrivacyChoices() throws {
+        var options = WidgetOptions()
+        XCTAssertFalse(options.showsToday)
+        options.todayOnly = true
+        let restored = try JSONDecoder().decode(WidgetOptions.self, from: JSONEncoder().encode(options))
+        XCTAssertTrue(restored.showsToday)
+        XCTAssertTrue(restored.hidden)
+        options.todayOnly = false
+        options.hidden = false
+        XCTAssertTrue(options.showsToday)
+    }
+
+    func testTodayAcrossWalletsWithCreditAndMidnight() throws {
+        let store = try makeStore()
+        let day = date(2025, 3, 5)
+        _ = try store.addTransaction(sample(amount: 80, date: day))
+        _ = try store.addTransaction(sample(amount: 50, wallet: SeedID.bank, date: day))
+        _ = try store.addTransaction(sample(amount: 10, credit: true, date: day))
+        _ = try store.addTransaction(sample(amount: 200, date: date(2025, 3, 4)))
+        XCTAssertEqual(store.widgetSnapshot(now: day, calendar: calendar).todaySpendDecimal, 120)
+        XCTAssertEqual(store.widgetSnapshot(now: date(2025, 3, 6, 0), calendar: calendar).todaySpendDecimal, 0)
     }
 
     func testWidgetLoaderReadsTheSameDatabase() throws {

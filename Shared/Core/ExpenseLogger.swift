@@ -84,3 +84,34 @@ enum ExpenseSaveGuard {
         return true
     }
 }
+
+enum ShortcutCalculation {
+    static func amount(_ input: String, digits: Int) throws -> Double {
+        let invalid = StoreError.invalid("Enter a positive amount or a sum like 250 + 180 - 30. Use a decimal point and no grouping commas.")
+        guard input.utf8.count <= 256 else { throw invalid }
+        let expression = input.replacingOccurrences(of: "−", with: "-")
+        var total = Decimal.zero
+        var subtract = false
+        var token = ""
+        for character in expression + "+" {
+            if character != "+" && character != "-" {
+                token.append(character)
+                continue
+            }
+            let term = token.trimmingCharacters(in: .whitespaces)
+            let parts = term.split(separator: ".", omittingEmptySubsequences: false)
+            guard parts.count == 1 || parts.count == 2,
+                  parts[0].count <= 12,
+                  parts.allSatisfy({ !$0.isEmpty && $0.utf8.allSatisfy { (48...57).contains($0) } }),
+                  parts.count == 1 || parts[1].count <= digits,
+                  let value = Decimal(string: term, locale: Locale(identifier: "en_US_POSIX")) else { throw invalid }
+            total += subtract ? -value : value
+            token = ""
+            subtract = character == "-"
+        }
+        let result = NSDecimalNumber(decimal: total).doubleValue
+        guard total > 0, total < 1_000_000_000_000,
+              MoneyMath.decimal(from: result, scale: digits) == total else { throw invalid }
+        return result
+    }
+}

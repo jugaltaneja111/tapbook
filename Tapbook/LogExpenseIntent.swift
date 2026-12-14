@@ -99,67 +99,147 @@ struct LogExpenseIntent: AppIntent {
     @Parameter(title: "Note")
     var note: String?
 
-    @Parameter(title: "Wallet", description: "Uses your default wallet when this is left empty.")
+    @Parameter(title: "Wallet", description: "Leave empty to follow Tapbook’s wallet preference.")
     var wallet: WalletEntity?
 
     @Parameter(title: "Date", description: "Uses the current time when this is left empty.")
     var date: Date?
 
-    func perform() async throws -> some IntentResult & ProvidesDialog {
-        let store = try StoreHub.openShared()
+    func perform() async throws -> some IntentResult {
         // Ask here, in this order. Shortcuts asks an "Ask Each Time" field before perform,
         // so those fields must stay empty in the shortcut or the note can appear first.
         let resolvedAmount: Double
         if let amount, amount > 0 {
             resolvedAmount = amount
         } else {
-            resolvedAmount = try await $amount.requestValue(IntentDialog("How much?"))
+            resolvedAmount = try await $amount.requestValue(IntentDialog("How much did you spend?"))
         }
         let resolvedCategory: CategoryEntity
         if let category {
             resolvedCategory = category
         } else {
-            resolvedCategory = try await $category.requestValue(IntentDialog("Category"))
+            resolvedCategory = try await $category.requestValue(IntentDialog("What did you spend on?"))
         }
-        let noteText = await resolveNote(for: resolvedCategory.name)
-        if resolvedCategory.name.compare("Other", options: .caseInsensitive) == .orderedSame && noteText.isEmpty {
-            return .result(dialog: IntentDialog("Add a note for Other"))
+        let store = try StoreHub.openShared()
+        let available = store.wallets(includeArchived: false)
+        let ask = UserDefaults.standard.object(forKey: "askWallet") as? Bool ?? true
+        let walletID: String?
+        switch WalletChoice.resolve(fixed: wallet?.id, active: available.map(\.id), ask: ask) {
+        case .choose:
+            let selection = try await $wallet.requestValue(IntentDialog("How did you pay?"))
+            walletID = selection.id
+        case .use(let id): walletID = id
+        case .unavailable: throw StoreError.invalid("Choose an active wallet in Tapbook.")
         }
-        let message = try ExpenseLogger.commit(
+        // A cancelled prompt must stop the action before any write.
+        let supplied = note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let needsNote = resolvedCategory.name.caseInsensitiveCompare("Other") == .orderedSame
+        let noteText: String
+        if supplied.isEmpty {
+            let prompt: IntentDialog = needsNote ? "Add a note for Other" : "Note (optional)"
+            noteText = try await $note.requestValue(prompt)
+        } else {
+            noteText = supplied
+        }
+        try Task.checkCancellation()
+        try ExpenseLogger.commit(
             amount: resolvedAmount,
             categoryID: resolvedCategory.id,
-            walletID: wallet?.id,
+            walletID: walletID,
             note: noteText,
             occurredAt: date,
             store: store
         )
         WidgetCenter.shared.reloadAllTimelines()
-        return .result(dialog: IntentDialog(stringLiteral: message))
+        return .result()
+    }
+}
+
+// Keep the identifier for existing user-created shortcuts only.
+struct CalculatedExpenseIntent: AppIntent {
+    static var title: LocalizedStringResource = "Log Expense (Legacy)"
+    static var description = IntentDescription("Keeps previously saved calculator shortcuts working with numeric entry. Use Log Expense for new shortcuts.")
+    static var openAppWhenRun: Bool = false
+    static var isDiscoverable: Bool = true
+    static var authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("Log \(\.$firstAmount) for \(\.$category) · \(\.$note)") {
+            \.$expression
+            \.$wallet
+            \.$date
+        }
     }
 
-    /// Shortcuts does not ask for an optional parameter that was left empty. Ask after the category.
-    private func resolveNote(for categoryName: String) async -> String {
-        var text = note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if note == nil || text.isEmpty {
-            text = await promptNote("Note (optional)") ?? ""
-        }
-        let needsNote = categoryName.compare("Other", options: .caseInsensitive) == .orderedSame
-        var attempts = 0
-        while needsNote && text.isEmpty && attempts < 4 {
-            attempts += 1
-            guard let answer = await promptNote("Add a note for Other") else { return "" }
-            text = answer
-        }
-        return text
-    }
+    @Parameter(title: "Amount", description: "How much you spent.")
+    var firstAmount: Double?
 
-    private func promptNote(_ prompt: String) async -> String? {
-        do {
-            let value = try await $note.requestValue(IntentDialog(stringLiteral: prompt))
-            return value.trimmingCharacters(in: .whitespacesAndNewlines)
-        } catch {
-            return nil
+    // Preserve explicit presets saved by 2.1 without prompting for text.
+    @Parameter(title: "Preset calculation")
+    var expression: String?
+
+    @Parameter(title: "Category")
+    var category: CategoryEntity?
+
+    @Parameter(title: "Note")
+    var note: String?
+
+    @Parameter(title: "Wallet", description: "Leave empty to follow Tapbook’s wallet preference.")
+    var wallet: WalletEntity?
+
+    @Parameter(title: "Date", description: "Uses the current time when this is left empty.")
+    var date: Date?
+
+    func perform() async throws -> some IntentResult {
+        // Ask here, in this order. Shortcuts asks an "Ask Each Time" field before perform,
+        // so those fields must stay empty in the shortcut or the note can appear first.
+        let resolvedAmount: Double
+        if let expression, !expression.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let code = try StoreHub.openShared().settings().currencyCode
+            resolvedAmount = try ShortcutCalculation.amount(expression, digits: MoneyFormat.fractionDigits(for: code))
+        } else if let firstAmount, firstAmount > 0 {
+            resolvedAmount = firstAmount
+        } else {
+            resolvedAmount = try await $firstAmount.requestValue(IntentDialog("How much did you spend?"))
         }
+        let resolvedCategory: CategoryEntity
+        if let category {
+            resolvedCategory = category
+        } else {
+            resolvedCategory = try await $category.requestValue(IntentDialog("What did you spend on?"))
+        }
+        let store = try StoreHub.openShared()
+        let available = store.wallets(includeArchived: false)
+        let ask = UserDefaults.standard.object(forKey: "askWallet") as? Bool ?? true
+        let walletID: String?
+        switch WalletChoice.resolve(fixed: wallet?.id, active: available.map(\.id), ask: ask) {
+        case .choose:
+            let selection = try await $wallet.requestValue(IntentDialog("How did you pay?"))
+            walletID = selection.id
+        case .use(let id): walletID = id
+        case .unavailable: throw StoreError.invalid("Choose an active wallet in Tapbook.")
+        }
+        // A cancelled prompt must stop the action before any write.
+        let supplied = note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let needsNote = resolvedCategory.name.caseInsensitiveCompare("Other") == .orderedSame
+        let noteText: String
+        if supplied.isEmpty {
+            let prompt: IntentDialog = needsNote ? "Add a note for Other" : "Note (optional)"
+            noteText = try await $note.requestValue(prompt)
+        } else {
+            noteText = supplied
+        }
+        try Task.checkCancellation()
+        try ExpenseLogger.commit(
+            amount: resolvedAmount,
+            categoryID: resolvedCategory.id,
+            walletID: walletID,
+            note: noteText,
+            occurredAt: date,
+            store: store
+        )
+        WidgetCenter.shared.reloadAllTimelines()
+        return .result()
     }
 }
 

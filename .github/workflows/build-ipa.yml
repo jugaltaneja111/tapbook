@@ -36,23 +36,26 @@ jobs:
           if-no-files-found: error
 
       - name: Publish the GitHub Release
-        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > release-notes.md << 'EOF'
-          # Tapbook 1.2.1
+          # TapBook 2.0
 
           Unsigned iPhone and iPad app. Sideloadly, Feather, ESign, or Flarestore signs it with your Apple ID.
 
           Download **Tapbook.ipa** from the assets below. Install steps are in the [README](https://github.com/jugaltaneja111/tapbook/blob/main/README.md).
 
-          Log Expense now asks for a note after the category. Export CSV and Back up to a file open the share sheet. There is no account and no subscription.
+          Log expenses by shortcut with wallet selection. Explore spending by date and category, personalise the accent and protect the app with device authentication.
+
+          To show net spending on the Today widget, select Settings → Shortcuts, accent & privacy → Widget amounts → Today only.
           EOF
-          if gh release view v1.2.1 >/dev/null 2>&1; then
-            gh release delete v1.2.1 --yes --cleanup-tag
+          if gh release view v2.0 >/dev/null 2>&1; then
+            echo "Keeping the existing v2.0 release."
+            exit 0
           fi
-          gh release create v1.2.1 Tapbook.ipa build/LogExpense.shortcut \
+          gh release create v2.0 Tapbook.ipa build/LogExpense.shortcut \
             --target "${GITHUB_SHA}" \
-            --title "Tapbook 1.2.1" \
+            --title "TapBook 2.0" \
             --notes-file release-notes.md

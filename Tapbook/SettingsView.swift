@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import LocalAuthentication
 import UniformTypeIdentifiers
 
 extension UTType {
@@ -15,8 +16,13 @@ private enum SettingsRoute: Hashable {
 }
 
 struct SettingsView: View {
+    @Environment(\.colorScheme) private var scheme
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("tapbook.appearance") private var appearanceMode = "system"
+    @AppStorage("historyWalletLabels") private var walletLabels = true
+    @AppStorage("tapbook.calc") private var calculator = false
+    @AppStorage("tapbook.ring") private var showRing = false
     @State private var budgetText = ""
     @State private var importing = false
     @State private var pendingURL: URL?
@@ -36,10 +42,11 @@ struct SettingsView: View {
                     NavigationLink(value: SettingsRoute.currency) {
                         LabeledContent("Currency") {
                             Text("\(CurrencyCatalog.symbol(for: model.settings.currencyCode)) \(CurrencyCatalog.name(for: model.settings.currencyCode))")
-                                .foregroundStyle(Theme.secondary)
+                                .font(.subheadline).foregroundStyle(Theme.secondary)
                         }
                     }
                 }
+                .listRowBackground(Theme.card)
                 Section {
                     Button { editingBudget = true } label: {
                         labeledRow("Monthly Budget", value: budgetLabel)
@@ -54,24 +61,32 @@ struct SettingsView: View {
                 } header: {
                     Text("Budget")
                 } footer: {
-                    Text("Budget and monthly totals reset on this day. Day 28 stays valid in February.")
+                    Text("Monthly totals reset on the first day of each cycle.")
                 }
+                .listRowBackground(Theme.card)
                 Section {
                     ForEach(model.categories) { category in
                         HStack(spacing: 12) {
                             Button { editingCategory = category } label: {
                                 HStack(spacing: 12) {
-                                    Text(category.emoji)
+                                    Text(category.emoji).font(.title2)
                                     Text(category.name)
                                         .foregroundStyle(Theme.text)
                                     Spacer()
+                                    if !reorderingCategories {
+                                        Image(systemName: "pencil").font(.subheadline).foregroundStyle(.secondary)
+                                    }
                                 }
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel("Edit \(category.name), \(category.emoji)")
                             Button { deletingCategory = category } label: {
                                 Image(systemName: "xmark")
                                     .font(.system(size: 14, weight: .bold))
                                     .foregroundStyle(Theme.destructive)
+                                    .frame(width: 44, height: 44).contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("Delete \(category.name)")
@@ -99,22 +114,53 @@ struct SettingsView: View {
                         .textCase(nil)
                     }
                 } footer: {
-                    Text("Tap a category to edit, drag to reorder. This order is the chip order on Tap. Shortcuts shows these names in Log Expense. Open Tapbook once after you rename or add one so the picker updates.")
+                    Text("Tap a category to change its emoji, name or colour.")
                 }
-                Section("Quick launch") {
-                    QuickLaunchSection()
-                }
+                .listRowBackground(Theme.card)
                 Section("Wallets") {
                     NavigationLink(value: SettingsRoute.wallets) {
                         LabeledContent("Wallets", value: "\(model.activeWallets.count)")
                     }
                 }
-                Section("Backup") {
+                .listRowBackground(Theme.card)
+                Section("Appearance") {
+                    Picker("Theme", selection: $appearanceMode) {
+                        Text("System").tag("system")
+                        Text("Light").tag("light")
+                        Text("Dark").tag("dark")
+                    }
+                    .pickerStyle(.segmented)
+                }
+                .listRowBackground(Theme.card)
+                Section {
+                    Toggle(isOn: $walletLabels) { Label("Wallet labels in History", systemImage: "wallet.pass") }
+                    Toggle(isOn: $calculator) { Label("Calculator row", systemImage: "plus.forwardslash.minus") }
+                    Toggle(isOn: $showRing) { Label("Category chart", systemImage: "chart.pie") }
+                } header: {
+                    Text("Display & entry")
+                }
+                .listRowBackground(Theme.card)
+                Section {
+                    NavigationLink {
+                        List { BookPreferences() }
+                            .navigationTitle("Preferences")
+                            .navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        Text("Shortcuts, accent & privacy")
+                    }
+                }
+                .listRowBackground(Theme.card)
+                Section("Quick launch") {
+                    QuickLaunchSection()
+                }
+                .listRowBackground(Theme.card)
+                Section("Backup & export") {
                     Button("Export CSV") { shareExport() }
                     NavigationLink("Export a date range", value: SettingsRoute.export)
                     Button("Back up to a file") { shareBackup() }
                     Button("Restore from a file") { importing = true }
                 }
+                .listRowBackground(Theme.card)
                 Section("About") {
                     LabeledContent("Version", value: versionText)
                     LabeledContent("Storage", value: model.storage.mode.title)
@@ -126,14 +172,23 @@ struct SettingsView: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
+                .listRowBackground(Theme.card)
             }
+            .listSectionSpacing(18)
+            .environment(\.defaultMinListRowHeight, 56)
+            .font(.body.weight(.semibold))
             .scrollContentBackground(.hidden)
-            .background(Theme.background)
+            .background((scheme == .dark ? Color.black : Theme.background).ignoresSafeArea())
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { dismiss() } label: {
+                        Image(systemName: "chevron.left").font(.headline).foregroundStyle(Theme.text)
+                    }.accessibilityLabel("Back")
+                }
+                ToolbarItem(placement: .principal) {
+                    Text("Settings").font(.title.bold()).accessibilityAddTraits(.isHeader)
                 }
             }
             .navigationDestination(for: SettingsRoute.self) { route in
@@ -172,7 +227,6 @@ struct SettingsView: View {
                 Button("Cancel", role: .cancel) { deletingCategory = nil }
             }
         }
-        .preferredColorScheme(.dark)
         .onAppear {
             budgetText = model.settings.monthlyBudget.map(DecimalCoding.encode) ?? ""
         }
@@ -210,7 +264,7 @@ struct SettingsView: View {
         HStack {
             Text(title).foregroundStyle(Theme.text)
             Spacer()
-            Text(value).foregroundStyle(Theme.secondary)
+            Text(value).font(.subheadline).foregroundStyle(Theme.secondary)
             Image(systemName: "chevron.right")
                 .font(.caption.weight(.bold))
                 .foregroundStyle(Theme.tertiary)
@@ -246,7 +300,6 @@ struct SettingsView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
         .presentationDetents([.medium])
     }
 
@@ -266,7 +319,6 @@ struct SettingsView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { editingCycle = false } }
             }
         }
-        .preferredColorScheme(.dark)
         .presentationDetents([.medium])
     }
 
@@ -421,7 +473,7 @@ struct ExportView: View {
             }
             .disabled(file == nil)
             if let errorText {
-                Text(errorText).foregroundStyle(Theme.accent)
+                Text(errorText).foregroundStyle(Theme.destructive)
             }
         }
         .navigationTitle("Export CSV")
@@ -469,5 +521,71 @@ private enum ExportChoice: String, CaseIterable, Identifiable {
         case .all: return .all
         case .custom: return .custom(start: start, end: end)
         }
+    }
+}
+
+
+private struct BookPreferences: View {
+    @AppStorage("askWallet") private var ask = true
+    @AppStorage("accent") private var accent = "Mint"
+    @AppStorage("todayOnly") private var todayOnly = false
+    @AppStorage("hideWidget") private var hide = true
+    @AppStorage("mask") private var mask = false
+    @AppStorage("bookLock") private var lock = false
+    @AppStorage("lockDelay") private var delay = 0
+    @AppStorage("haptics") private var haptics = true
+    @State private var error = false
+    @State private var verifying = false
+
+    var body: some View {
+        Section {
+            Toggle("Ask how I paid", isOn: $ask)
+        } header: { Text("Shortcuts") } footer: {
+            Text("Leave Wallet empty in Log Expense. With multiple wallets, Tapbook asks after category and before your note. Turn this off to use the default. A preset wallet always wins.")
+        }
+        Section("Personalise") {
+            Picker("Accent", selection: $accent) {
+                ForEach(["Mint", "Ocean", "Iris", "Coral", "Rose", "Mono"], id: \.self) { name in
+                    Label { Text(name) } icon: { Circle().fill(Theme.swatch(name)).frame(width: 16, height: 16) }.tag(name)
+                }
+            }
+            Label("Save Expense", systemImage: "checkmark.circle.fill")
+                .font(.headline).frame(maxWidth: .infinity).padding(10)
+                .foregroundStyle(Theme.onAccent).background(Theme.swatch(accent), in: Capsule())
+                .accessibilityLabel("Accent preview, \(accent)")
+            Toggle("Keypad and save haptics", isOn: $haptics)
+        }
+        Section {
+            Toggle("Require device unlock", isOn: Binding(get: { lock }, set: { value in
+                verifying = true
+                Task { @MainActor in
+                    defer { verifying = false }
+                    let ok = try? await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Change Tapbook lock settings")
+                    if ok == true { lock = value } else { error = true }
+                }
+            })).disabled(verifying)
+            if lock {
+                Picker("Lock after leaving", selection: $delay) {
+                    Text("Immediately").tag(0)
+                    Text("1 minute").tag(60)
+                    Text("5 minutes").tag(300)
+                }
+            }
+            Toggle("Hide History and Analytics amounts", isOn: $mask)
+            Picker("Widget amounts", selection: Binding(
+                get: { hide ? (todayOnly ? 1 : 0) : 2 },
+                set: { value in
+                    todayOnly = value == 1
+                    hide = value != 2
+                }
+            )) {
+                Text("Hidden").tag(0)
+                Text("Today only").tag(1)
+                Text("All widgets").tag(2)
+            }
+        } header: { Text("Privacy") } footer: {
+            Text("Face ID, Touch ID or passcode protects the app. Shortcuts can still log expenses. The app switcher is covered automatically. Today shows spending less credits across all wallets. Widget amounts can be visible on your Home or Lock Screen after refresh.")
+        }
+        .alert("Device authentication was unsuccessful", isPresented: $error) { Button("OK") {} }
     }
 }

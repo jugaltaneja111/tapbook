@@ -8,6 +8,12 @@ private enum LogDay: Hashable {
 
 struct LogView: View {
     @Environment(AppModel.self) private var model
+    @AppStorage("tapbook.stars") private var stars = ""
+    @AppStorage("tapbook.calc") private var calculator = false
+    @State private var subtotal: Decimal?
+    @State private var subtract = false
+    @AppStorage("haptics") private var haptics = true
+    @Environment(\.horizontalSizeClass) private var size
     @State private var amountText = "0"
     @State private var noteText = ""
     @State private var isCredit = false
@@ -28,22 +34,33 @@ struct LogView: View {
         VStack(spacing: 0) {
             HStack {
                 walletMenu
+                Button { model.favouritePicker = true } label: {
+                    Image(systemName: stars.isEmpty ? "star" : "star.fill").frame(width: 44, height: 44)
+                }.accessibilityLabel("Favourites")
                 Spacer()
+                Button { calculator.toggle() } label: {
+                    Image(systemName: calculator ? "plus.forwardslash.minus" : "number")
+                        .frame(width: 44, height: 44)
+                        .foregroundStyle(calculator ? Theme.accent : Theme.secondary)
+                }
+                .disabled(subtotal != nil)
+                .accessibilityLabel(calculator ? "Hide calculator" : "Show calculator")
                 SettingsGear()
             }
             .padding(.horizontal, 16)
             .padding(.top, 4)
             ScrollView {
-                VStack(spacing: 16) {
+                VStack(spacing: 12) {
                     VStack(spacing: 2) {
-                        Text("How much?")
+                        Text(isCredit ? "Credit amount" : "How much?")
                             .font(.subheadline)
                             .foregroundStyle(Theme.secondary)
                         HStack(alignment: .firstTextBaseline, spacing: 4) {
                             Text(CurrencyCatalog.symbol(for: model.settings.currencyCode))
-                                .font(.system(size: 40, weight: .bold))
-                            Text(amountText)
-                                .font(.system(size: 56, weight: .bold))
+                                .font(.system(size: 38, weight: .bold, design: .rounded))
+                            Text(MoneyFormat.entry(amountText, code: model.settings.currencyCode))
+                                .font(.system(size: 60, weight: .heavy, design: .rounded))
+                                .monospacedDigit()
                                 .contentTransition(.numericText())
                                 .minimumScaleFactor(0.45)
                                 .lineLimit(1)
@@ -52,18 +69,24 @@ struct LogView: View {
                         if let linkHint {
                             Text(linkHint)
                                 .font(.subheadline.weight(.medium))
-                                .foregroundStyle(Theme.accent)
+                                .foregroundStyle(Theme.destructive)
                                 .multilineTextAlignment(.center)
                         }
                     }
                     .frame(maxWidth: .infinity)
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel("Amount \(amountText)")
+                    Divider().padding(.vertical, 3)
                     categoryRow
                     dateRow
-                    noteRow
-                    HStack {
-                        Spacer()
+                    HStack(spacing: 12) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "note.text").foregroundStyle(Theme.secondary)
+                            noteRow
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 44)
+                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14))
                         creditButton
                     }
                 }
@@ -73,9 +96,14 @@ struct LogView: View {
             }
             .scrollDismissesKeyboard(.interactively)
             if !noteFocused {
-                Keypad(fractionDigits: digits, keyHeight: 58) { key in
+                if calculator || subtotal != nil { calculationBar }
+                Keypad(fractionDigits: digits, keyHeight: size == .regular ? 62 : (calculator ? 51 : 62), clear: {
+                    amountText = "0"
+                    subtotal = nil
+                    subtract = false
+                }) { key in
                     amountText = AmountEntry.apply(key, to: amountText, fractionDigits: digits)
-                    keyCount += 1
+                    if haptics { keyCount += 1 }
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 8)
@@ -84,7 +112,10 @@ struct LogView: View {
                     .padding(.bottom, 8)
             }
         }
-        .readable()
+        .readable(maxWidth: size == .regular ? 640 : 520)
+        .sheet(isPresented: Binding(get: { model.favouritePicker }, set: { model.favouritePicker = $0 })) {
+            favouritesSheet
+        }
         .sensoryFeedback(.impact(weight: .light), trigger: keyCount)
         .sensoryFeedback(.success, trigger: saveCount)
         .toolbar {
@@ -113,7 +144,6 @@ struct LogView: View {
                     }
             }
             .presentationDetents([.medium, .large])
-            .preferredColorScheme(.dark)
         }
     }
 
@@ -163,16 +193,17 @@ struct LogView: View {
                             noteFocused = true
                         }
                     } label: {
-                        HStack(spacing: 6) {
-                            Text(category.emoji)
+                        HStack(spacing: 8) {
+                            Text(category.emoji).font(.title3)
                             Text(category.name)
                                 .font(.system(size: 15, weight: .semibold))
                         }
-                        .padding(.horizontal, 14)
+                        .padding(.horizontal, 15)
                         .padding(.vertical, 10)
-                        .foregroundStyle(Theme.text)
-                        .background(selected ? color.opacity(0.28) : Theme.card, in: Capsule())
-                        .overlay(Capsule().stroke(selected ? color : Color.clear, lineWidth: 1.5))
+                        .foregroundStyle(selected ? Theme.text : Theme.secondary)
+                        .background(selected ? color.opacity(0.17) : Theme.card, in: Capsule())
+                        .overlay(Capsule().strokeBorder(selected ? color : Color.clear, lineWidth: 1.5))
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                     .buttonStyle(.plain)
                 }
@@ -182,7 +213,8 @@ struct LogView: View {
     }
 
     private var dateRow: some View {
-        HStack(spacing: 18) {
+        HStack(spacing: 12) {
+            Spacer(minLength: 0)
             dateControl("Today", selected: isToday) { logDay = .today }
             dateControl("Yesterday", selected: isYesterday) { logDay = .yesterday }
             dateControl(customTitle, selected: isCustom) {
@@ -207,14 +239,14 @@ struct LogView: View {
 
     private var noteRow: some View {
         VStack(alignment: .leading, spacing: 4) {
-            TextField(needsNote ? "What was this?" : "+ add note", text: $noteText)
+            TextField(needsNote ? "What was this?" : "Add note", text: $noteText)
                 .focused($noteFocused)
                 .font(.system(size: 16))
                 .foregroundStyle(Theme.text)
             if needsNote && noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Text(notePrompt ? "Add a short note for Other." : "Other needs a short note, like “Ironing”.")
                     .font(.caption)
-                    .foregroundStyle(notePrompt ? Theme.accent : Theme.tertiary)
+                    .foregroundStyle(notePrompt ? Theme.destructive : Theme.tertiary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -228,7 +260,7 @@ struct LogView: View {
                 .font(.system(size: 15, weight: .semibold))
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
-                .foregroundStyle(isCredit ? Color.black : Theme.secondary)
+                .foregroundStyle(isCredit ? Theme.onAccent : Theme.secondary)
                 .background(isCredit ? Theme.credit : Theme.raised, in: Capsule())
         }
         .buttonStyle(.plain)
@@ -236,14 +268,14 @@ struct LogView: View {
     }
 
     private var saveButton: some View {
-        let enabled = canSave
+        let enabled = canSave && subtotal == nil
         return Button(action: save) {
-            Text("Save")
+            Text(isCredit ? "Save credit" : "Save")
                 .font(.system(size: 17, weight: .semibold))
                 .frame(maxWidth: .infinity)
                 .frame(height: 52)
-                .foregroundStyle(enabled ? Color.black : Theme.secondary)
-                .background(enabled ? Color.white : Theme.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .foregroundStyle(enabled ? Theme.onAccent : Theme.secondary)
+                .background(enabled ? Theme.accent : Theme.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(PressStyle())
         .disabled(!enabled)
@@ -277,7 +309,91 @@ struct LogView: View {
         return "Pick date"
     }
 
+    private var total: Decimal {
+        let value = AmountEntry.decimal(from: amountText)
+        return (subtotal ?? 0) + (subtract ? -value : value)
+    }
+
+    private var favouritesSheet: some View {
+        let ids = stars.split(separator: ",").map(String.init)
+        let items = ids.compactMap { model.savedEntry($0) }
+        return NavigationStack {
+            List {
+                if items.isEmpty {
+                    ContentUnavailableView("No favourites yet", systemImage: "star", description: Text("Hold an entry in History and choose Add favourite."))
+                }
+                ForEach(items) { item in
+                    Button {
+                        useDraft(item)
+                        model.favouritePicker = false
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(model.category(id: item.categoryID)?.name ?? "Expense").font(.headline)
+                                Text(model.wallet(id: item.walletID)?.name ?? "Unavailable").font(.caption).foregroundStyle(.secondary)
+                                if !item.note.isEmpty { Text(item.note).lineLimit(1) }
+                            }
+                            Spacer()
+                            MoneyText(amount: item.amount, code: model.settings.currencyCode, credit: item.isCredit)
+                        }
+                    }
+                    .disabled(!model.activeWallets.contains { $0.id == item.walletID })
+                    .swipeActions {
+                        Button("Remove", role: .destructive) { stars = ids.filter { $0 != item.id }.joined(separator: ",") }
+                    }
+                }
+            }
+            .navigationTitle("Favourites")
+            .toolbar { Button("Done") { model.favouritePicker = false } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private var calculationBar: some View {
+        HStack {
+            Button("Clear") { subtotal = nil; subtract = false; amountText = "0" }
+            Spacer()
+            if let subtotal {
+                Text(NSDecimalNumber(decimal: subtotal).stringValue + (subtract ? " −" : " +"))
+                    .font(.caption.monospacedDigit()).lineLimit(1)
+            }
+            ForEach(["+", "−", "="], id: \.self) { symbol in
+                Button {
+                    let result = total
+                    if symbol == "=" {
+                        amountText = NSDecimalNumber(decimal: result).stringValue
+                        subtotal = nil
+                        subtract = false
+                    } else {
+                        subtotal = result
+                        subtract = symbol == "−"
+                        amountText = "0"
+                    }
+                } label: { Text(symbol).font(.title3.bold()).frame(width: 44, height: 44) }
+                .disabled(total < 0 || total > 999999999999 || (symbol == "=" && subtotal == nil))
+            }
+        }.padding(.horizontal, 20)
+    }
+
+    private func useDraft(_ item: Transaction) {
+        subtotal = nil
+        subtract = false
+        walletID = item.walletID
+        categoryID = item.categoryID
+        amountText = NSDecimalNumber(decimal: item.amount).stringValue
+        noteText = item.note
+        isCredit = item.isCredit
+        logDay = .today
+        notePrompt = false
+        linkHint = nil
+    }
+
     private func prepare() {
+        if let draft = model.repeatDraft {
+            model.repeatDraft = nil
+            useDraft(draft)
+            return
+        }
         if walletID == nil { walletID = model.activeWalletID() ?? model.activeWallets.first?.id }
         if categoryID == nil { categoryID = model.categories.first?.id }
         applySeed()
@@ -294,6 +410,10 @@ struct LogView: View {
 
     private func applySeed() {
         let seed = model.logSeed
+        guard seed.amountText != nil || seed.category != nil || seed.note != nil || seed.wallet != nil || seed.day != nil || seed.isCredit != nil else { return }
+        subtotal = nil
+        subtract = false
+        model.logSeed = LogSeed()
         let digits = MoneyFormat.fractionDigits(for: model.settings.currencyCode)
         if let amount = seed.amountText {
             amountText = AmountEntry.sanitize(amount, fractionDigits: digits)
@@ -359,7 +479,7 @@ struct LogView: View {
             logDay = .today
             notePrompt = false
             noteFocused = false
-            saveCount += 1
+            if haptics { saveCount += 1 }
         } catch {
             model.show(error)
         }

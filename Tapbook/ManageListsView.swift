@@ -154,8 +154,7 @@ private struct WalletEditor: View {
             Form {
                 Section("Wallet") {
                     TextField("Name", text: $name)
-                    TextField("Emoji", text: $emoji)
-                    emojiChoices
+                    IconChooser(emoji: $emoji, name: name, color: colorHex)
                     colorChoices
                     ColorPicker("Colour", selection: colorBinding, supportsOpacity: false)
                 }
@@ -173,7 +172,7 @@ private struct WalletEditor: View {
                     }
                 }
                 if let errorText {
-                    Text(errorText).foregroundStyle(Theme.accent)
+                    Text(errorText).foregroundStyle(Theme.destructive)
                 }
             }
             .scrollContentBackground(.hidden)
@@ -188,21 +187,6 @@ private struct WalletEditor: View {
                 Button("Delete", role: .destructive, action: delete)
             }
         }
-        .preferredColorScheme(.dark)
-    }
-
-    private var emojiChoices: some View {
-        let choices = ["💵", "🏦", "💳", "👛", "🏠", "✈️", "🎁", "📱"]
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack {
-                ForEach(choices, id: \.self) { choice in
-                    Button(choice) { emoji = choice }
-                        .buttonStyle(.plain)
-                        .padding(6)
-                        .background(emoji == choice ? Theme.raised : Color.clear, in: Circle())
-                }
-            }
-        }
     }
 
     private var colorChoices: some View {
@@ -215,7 +199,7 @@ private struct WalletEditor: View {
                     Circle()
                         .fill(Color(hex: hex))
                         .frame(width: 26, height: 26)
-                        .overlay(Circle().stroke(Color.white, lineWidth: colorHex == hex ? 2 : 0))
+                        .overlay(Circle().stroke(Theme.text, lineWidth: colorHex == hex ? 2 : 0))
                 }
                 .buttonStyle(.plain)
             }
@@ -283,6 +267,7 @@ struct CategoryEditor: View {
     @State private var colorHex: String
     @State private var errorText: String?
     @State private var confirmingDelete = false
+    @State private var suggested = false
     private let categoryID: String?
 
     init(category: Category?) {
@@ -292,59 +277,111 @@ struct CategoryEditor: View {
         _colorHex = State(initialValue: category?.colorHex ?? "FF5A36")
     }
 
+    @State private var browsing = false
+    @State private var emojiFocused = false
+    private let colours = IconChooser.palette + ["FF6876", "13AB80", "B052DB", "62768F"]
+
     var body: some View {
         NavigationStack {
-            Form {
-                TextField("Name", text: $name)
-                TextField("Emoji", text: $emoji)
-                ScrollView(.horizontal, showsIndicators: false) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(alignment: .bottom, spacing: 12) {
+                        VStack(spacing: 8) {
+                            caption("Emoji")
+                            CategoryEmojiField(value: $emoji, focused: $emojiFocused)
+                                .frame(width: 60, height: 56)
+                                .background(Theme.card, in: RoundedRectangle(cornerRadius: 16))
+                                .overlay(RoundedRectangle(cornerRadius: 16)
+                                    .stroke(emojiFocused ? Theme.accent : Color(hex: colorHex), lineWidth: 2))
+                        }
+                        VStack(alignment: .leading, spacing: 8) {
+                            caption("Name")
+                            TextField("Category name", text: $name)
+                                .submitLabel(.done)
+                                .padding(.horizontal, 14)
+                                .frame(height: 56)
+                                .background(Theme.card, in: RoundedRectangle(cornerRadius: 16))
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
                     HStack {
-                        ForEach(["🍔", "🚕", "🛒", "🛍️", "📄", "🌱", "🎬", "✨", "☕", "🐶"], id: \.self) { choice in
-                            Button(choice) { emoji = choice }
-                                .buttonStyle(.plain)
-                                .padding(6)
-                        }
+                        Button("Browse icons") { browsing = true }
+                            .font(.subheadline.weight(.medium))
+                        Spacer()
+                        ColorPicker("Custom colour", selection: Binding(
+                            get: { Color(hex: colorHex) },
+                            set: { colorHex = WalletEditorHex.string($0) }
+                        ), supportsOpacity: false)
+                        .font(.subheadline)
+                        .fixedSize()
+                    }
+                    colourGrid
+                    if let errorText { Text(errorText).foregroundStyle(Theme.destructive) }
+                    Button(action: save) {
+                        Text(categoryID == nil ? "Save Category" : "Save Changes")
+                            .font(.headline).frame(maxWidth: .infinity, minHeight: 42)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || emoji.isEmpty)
+                    if categoryID != nil {
+                        Button("Delete category", role: .destructive) { confirmingDelete = true }
+                            .frame(maxWidth: .infinity, minHeight: 44)
                     }
                 }
-                HStack(spacing: 8) {
-                    ForEach(["FF5A36", "F0B429", "3DDC97", "FFD60A", "A78BFA", "34C759", "FF9F0A", "8E8E93"], id: \.self) { hex in
-                        Button {
-                            colorHex = hex
-                        } label: {
-                            Circle().fill(Color(hex: hex)).frame(width: 26, height: 26)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                ColorPicker("Colour", selection: Binding(
-                    get: { Color(hex: colorHex) },
-                    set: { colorHex = WalletEditorHex.string($0) }
-                ), supportsOpacity: false)
-                if categoryID != nil {
-                    Button("Delete category", role: .destructive) { confirmingDelete = true }
-                }
-                if let errorText {
-                    Text(errorText).foregroundStyle(Theme.accent)
-                }
+                .padding(20)
             }
-            .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.interactively)
             .background(Theme.background)
-            .navigationTitle(categoryID == nil ? "New category" : "Category")
+            .onAppear {
+                guard categoryID == nil, !suggested else { return }
+                suggested = true
+                colorHex = DisplayMetrics.suggestedColor(colours, used: model.categories.map(\.colorHex))
+            }
+            .navigationTitle(categoryID == nil ? "Add category" : "Edit category")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Save", action: save) }
             }
+            .sheet(isPresented: $browsing) { EmojiLibrary(selection: $emoji) }
             .confirmationDialog("Delete this category?", isPresented: $confirmingDelete) {
                 Button("Delete", role: .destructive, action: delete)
             }
         }
-        .preferredColorScheme(.dark)
+        .presentationDragIndicator(.visible)
+    }
+
+    private func caption(_ title: String) -> some View {
+        Text(title.uppercased()).font(.caption.bold()).tracking(1).foregroundStyle(.secondary)
+    }
+
+    private var colourGrid: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            caption("Colour")
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 8), spacing: 4) {
+                ForEach(colours, id: \.self) { hex in
+                    Button { colorHex = hex } label: {
+                        Circle().fill(Color(hex: hex))
+                            .padding(4)
+                            .overlay(Circle().stroke(Theme.text, lineWidth: colorHex == hex ? 2 : 0).padding(1))
+                            .frame(maxWidth: 44, maxHeight: 44)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Colour " + hex)
+                    .accessibilityAddTraits(colorHex == hex ? .isSelected : [])
+                }
+            }
+        }
     }
 
     private func save() {
         do {
-            if let categoryID, var category = model.category(id: categoryID) {
+            if let categoryID {
+                guard var category = model.category(id: categoryID) else {
+                    errorText = "This category no longer exists."
+                    return
+                }
                 category.name = name
                 category.emoji = emoji
                 category.colorHex = colorHex
@@ -378,5 +415,162 @@ enum WalletEditorHex {
         var alpha: CGFloat = 0
         guard ui.getRed(&red, green: &green, blue: &blue, alpha: &alpha) else { return "8E8E93" }
         return String(format: "%02X%02X%02X", Int(red * 255), Int(green * 255), Int(blue * 255))
+    }
+}
+
+
+private struct IconChooser: View {
+    @Binding var emoji: String
+    let name: String
+    let color: String
+    @State private var presented = false
+    static let palette = ["4C8DFF", "F0B429", "3DDC97", "EC6093", "A78BFA", "FF5A36", "28B9C9", "8E8E93", "FF9F0A", "86B841", "6962DB", "BB865C"]
+
+    var body: some View {
+        Button { presented = true } label: {
+            HStack(spacing: 12) {
+                EmojiBadge(emoji: emoji, color: Color(hex: color), size: 46)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(name.isEmpty ? "Choose emoji" : name).font(.headline).foregroundStyle(Theme.text)
+                    Text("Change emoji").font(.caption).foregroundStyle(Theme.accent)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .sheet(isPresented: $presented) {
+            EmojiLibrary(selection: $emoji)
+        }
+    }
+}
+
+private struct EmojiLibrary: View {
+    @Binding var selection: String
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("emojiRecent") private var recent = ""
+    @AppStorage("emojiCounts") private var counts = "{}"
+    @State private var query = ""
+    @State private var custom = ""
+    private static let groups: [(String, String, String)] = [
+        ("Food", "burger pizza lunch dining breakfast dinner snack restaurant", "🍔🍕🍟🍛🍜🥗🥪🍱🌮🍝🥘🥞🍰🍩🍦"),
+        ("Drinks", "tea coffee habit beer whisky bar juice water", "☕🍵🥤🧋🍺🍻🍷🥃🍹🍾💧"),
+        ("Groceries", "fruit vegetables market milk supermarket", "🛒🥛🍞🥚🥕🍎🥦🍌🍇🧀"),
+        ("Transport", "fuel petrol diesel gas cab taxi travel train car flight bike parking", "⛽🚗🚕🛵🏍️🚌🚇🚆✈️🚲🅿️🛞🚢"),
+        ("Wallets", "cash bank card credit debit upi money finance investment savings", "💵💳🏦👛💰🪙📈📉💸💼🧾🏧"),
+        ("Shopping", "clothes shoes gifts fashion beauty electronics", "🛍️🎁👟👗👕🧥🕶️⌚💄💍🛒"),
+        ("Home & bills", "house rent wifi mobile phone repair electricity utilities", "🏠🏢🛋️💡🔌📱💻🧰🔧🧹🧺🧾"),
+        ("Health", "doctor gym pharmacy exercise medicine medical hospital sport", "💊🩺🏥🦷🏋️🧘🏃⚽🏏🏸"),
+        ("Leisure", "entertainment film movie game music hobbies holiday hotel subscriptions", "🎬🎮🎧🎤🎨🎟️📺📷🏖️🏨🎸"),
+        ("Family & learning", "kids pets dog cat books school fees education", "👶🧸🐶🐱🐾🎓📚📝✏️🎒"),
+        ("Other", "miscellaneous stars favourite delivery package work", "✨⭐❤️🌱🌸🎯📦📄🗂️🔑🌈🔥")
+    ]
+
+    private var usage: [String: Int] {
+        (try? JSONDecoder().decode([String: Int].self, from: Data(counts.utf8))) ?? [:]
+    }
+
+    private var icons: [String] {
+        custom.compactMap { CategorySymbol.first(in: String($0)) }
+    }
+
+    private func select(_ item: String) {
+        selection = item
+        recent = ([item] + recent.split(separator: "|").map(String.init).filter { $0 != item }).prefix(12).joined(separator: "|")
+        var values = usage
+        values[item, default: 0] += 1
+        if let data = try? JSONEncoder().encode(values) { counts = String(decoding: data, as: UTF8.self) }
+        dismiss()
+    }
+
+    private func section(_ title: String, items: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.headline)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 46))]) {
+                ForEach(items, id: \.self) { icon in
+                    Button { select(icon) } label: {
+                        Text(icon).font(.title2).frame(width: 46, height: 46)
+                            .background(icon == selection ? Theme.accent.opacity(0.22) : Theme.card, in: Circle())
+                    }.buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    var body: some View {
+        let matches = Self.groups.filter { group in
+            query.isEmpty || (group.0 + " " + group.1 + group.2).localizedCaseInsensitiveContains(query)
+        }
+        let frequent = usage.filter { $0.value > 1 }.sorted { $0.value > $1.value }.prefix(6).map { $0.key }
+        return NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    HStack {
+                        TextField("Type or paste an emoji", text: $custom)
+                        Button("Use") { if let first = icons.first { select(first) } }
+                            .disabled(icons.count != 1 || custom.count != 1)
+                    }.tapbookCard()
+                    if query.isEmpty && !recent.isEmpty {
+                        section("Recent", items: recent.split(separator: "|").map(String.init))
+                    }
+                    if query.isEmpty && !frequent.isEmpty { section("Frequent", items: frequent) }
+                    if matches.isEmpty { Text("No matches. Try the emoji keyboard above.").foregroundStyle(Theme.secondary) }
+                    ForEach(matches.indices, id: \.self) { index in
+                        section(matches[index].0, items: matches[index].2.map { String($0) })
+                    }
+                }.padding()
+            }
+            .background(Theme.background)
+            .navigationTitle("Choose emoji")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, prompt: "Search food, fuel, travel…")
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        }
+    }
+}
+
+// Use the system input switcher as a fallback if Emoji isn't installed.
+private final class EmojiInput: UITextField {
+    override var textInputContextIdentifier: String? { "tapbook.category.emoji" }
+    override var textInputMode: UITextInputMode? {
+        UITextInputMode.activeInputModes.first { $0.primaryLanguage == "emoji" } ?? super.textInputMode
+    }
+}
+
+private struct CategoryEmojiField: UIViewRepresentable {
+    @Binding var value: String
+    @Binding var focused: Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UITextField {
+        let field = EmojiInput()
+        field.delegate = context.coordinator
+        field.textAlignment = .center
+        field.font = .systemFont(ofSize: 30)
+        field.autocorrectionType = .no
+        field.tintColor = .clear
+        field.accessibilityLabel = "Category emoji"
+        field.accessibilityHint = "Choose an emoji to replace the current one."
+        return field
+    }
+
+    func updateUIView(_ field: UITextField, context: Context) {
+        context.coordinator.parent = self
+        if field.text != value { field.text = value }
+    }
+
+    final class Coordinator: NSObject, UITextFieldDelegate {
+        var parent: CategoryEmojiField
+        init(_ parent: CategoryEmojiField) { self.parent = parent }
+        func textFieldDidBeginEditing(_ field: UITextField) { parent.focused = true }
+        func textFieldDidEndEditing(_ field: UITextField) { parent.focused = false }
+
+        func textField(_ field: UITextField, shouldChangeCharactersIn range: NSRange,
+                       replacementString string: String) -> Bool {
+            guard let symbol = CategorySymbol.first(in: string) else { return false }
+            parent.value = symbol
+            field.text = symbol
+            return false
+        }
     }
 }

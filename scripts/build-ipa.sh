@@ -149,6 +149,10 @@ if not isinstance(action, dict):
     raise SystemExit("LogExpenseIntent is not in extract.actionsdata. Actions: " + ", ".join(map(str, actions.keys())))
 if action.get("isDiscoverable") is not True:
     raise SystemExit(f"LogExpenseIntent is not discoverable: {action.get('isDiscoverable')!r}")
+if not any("CalculatedExpenseIntent" in str(key) for key in actions):
+    raise SystemExit("Missing compatibility action for saved shortcuts")
+if "ExpenseOperation" in str(actions):
+    raise SystemExit("Unexpected calculator operation prompt in shortcut metadata")
 shortcuts = metadata.get("autoShortcuts") or []
 if not shortcuts:
     raise SystemExit("autoShortcuts is missing from extract.actionsdata")

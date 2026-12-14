@@ -43,6 +43,16 @@ enum KeychainVault {
         return try? decoder.decode(WidgetSnapshot.self, from: data)
     }
 
+    static func publishWidgetPreferences(_ data: Data) {
+        guard let group = sharedGroup() else { return }
+        _ = save(data, account: "widget-visibility-v2", group: group)
+    }
+
+    static func widgetPreferences() -> WidgetOptions? {
+        guard let group = sharedGroup(), let data = load(account: "widget-visibility-v2", group: group) else { return nil }
+        return try? JSONDecoder().decode(WidgetOptions.self, from: data)
+    }
+
     private static func discoverGroup() -> String? {
         var accessGroups: [String] = []
         var prefix: String?
