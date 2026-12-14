@@ -11,6 +11,8 @@ private struct Drill: Identifiable {
 struct AnalyticsView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("tapbook.ring") private var showRing = true
+    @AppStorage("mask") private var mask = false
+    @State private var angle: Double?
     @State private var period: AnalyticsPeriod = .month
     @State private var walletID: String?
     @State private var selectedMonth: Int?
@@ -22,7 +24,9 @@ struct AnalyticsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 ScreenHeader(title: "Spending", subtitle: rangeLabel(snapshot.range))
-                FilterPills(options: AnalyticsPeriod.allCases, selection: period, title: \.title) { period = $0 }
+                Picker("Period", selection: $period) {
+                    ForEach(AnalyticsPeriod.allCases) { Text($0.title).tag($0) }
+                }.pickerStyle(.segmented)
                 walletMenu
                 summaryGrid(snapshot)
                 if period == .month, let left = snapshot.budgetLeft, let budget = snapshot.budget, budget > 0 {
@@ -37,7 +41,7 @@ struct AnalyticsView: View {
             .padding(.top, 8)
             .padding(.bottom, 28)
         }
-        .readable(maxWidth: 560)
+        .readable(maxWidth: 760)
         .overlay {
             GeometryReader { proxy in
                 Theme.background
@@ -104,7 +108,12 @@ struct AnalyticsView: View {
             LazyVGrid(columns: columns, spacing: 10) {
                 summaryCard(title: spentTitle, value: money(snapshot.spent), detail: nil, progress: nil, over: false)
                 if period == .month {
-                    budgetCard(snapshot)
+                    if snapshot.budget == nil {
+                        Button { model.showingSettings = true } label: {
+                            Label("Set budget", systemImage: "plus.circle").font(.headline)
+                                .frame(maxWidth: .infinity, minHeight: 88).tapbookCard()
+                        }
+                    } else { budgetCard(snapshot) }
                 } else if period == .year, let budget = snapshot.budget, budget > 0 {
                     let progress = Analytics.progress(net: snapshot.spent, budget: budget)
                     summaryCard(
@@ -245,6 +254,7 @@ struct AnalyticsView: View {
                 .foregroundStyle(Theme.pace)
                 .cornerRadius(4)
             }
+            .accessibilityHidden(mask)
             .chartYAxis(.hidden)
             .chartXAxis {
                 AxisMarks(values: Array(1...12)) { value in
@@ -300,12 +310,24 @@ struct AnalyticsView: View {
                         SectorMark(angle: .value("Share", row.share), innerRadius: .ratio(0.74), angularInset: 1.5)
                             .foregroundStyle(Color(hex: model.category(id: row.categoryID)?.colorHex ?? "8E8E93"))
                     }
+                    .chartAngleSelection(value: $angle)
+                    .onChange(of: angle) { _, selection in
+                        guard var position = selection else { return }
+                        angle = nil
+                        for entry in snapshot.categories where entry.share > 0 {
+                            position -= Double(entry.share)
+                            if position <= 0, let category = model.category(id: entry.categoryID) {
+                                drill = Drill(id: category.id, title: category.name, range: snapshot.range, categoryID: category.id)
+                                break
+                            }
+                        }
+                    }
                     .frame(height: 176)
                     .overlay {
                         VStack {
                             Text("Net spent").font(.caption).foregroundStyle(Theme.secondary)
                             Text(money(snapshot.spent)).font(.headline).lineLimit(1).minimumScaleFactor(0.6)
-                        }.frame(width: 110)
+                        }.frame(width: 110).allowsHitTesting(false)
                     }
                     .accessibilityHidden(true)
                 }
@@ -360,7 +382,7 @@ struct AnalyticsView: View {
     }
 
     private func money(_ amount: Decimal) -> String {
-        MoneyFormat.currency(amount, code: model.settings.currencyCode)
+        mask ? "••••" : MoneyFormat.currency(amount, code: model.settings.currencyCode)
     }
 
     private func rangeLabel(_ range: DateRange) -> String {

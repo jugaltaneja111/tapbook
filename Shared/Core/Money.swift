@@ -35,11 +35,25 @@ enum MoneyMath {
 }
 
 enum MoneyFormat {
+    static func entry(_ text: String, code: String) -> String {
+        guard code == "INR" else { return text }
+        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+        guard let whole = parts.first, whole.count > 3 else { return text }
+        var prefix = whole.dropLast(3)
+        var result = String(whole.suffix(3))
+        while !prefix.isEmpty {
+            result = String(prefix.suffix(2)) + "," + result
+            prefix = prefix.dropLast(2)
+        }
+        return result + (parts.count > 1 ? "." + String(parts[1]) : "")
+    }
+
     static func currency(_ amount: Decimal, code: String, locale: Locale = .current) -> String {
         let formatter = NumberFormatter()
         formatter.numberStyle = .currency
+        formatter.locale = code == "INR" ? Locale(identifier: "en_IN") : locale
         formatter.currencyCode = code
-        formatter.locale = locale
+        if code == "INR" { formatter.groupingSize = 3; formatter.secondaryGroupingSize = 2 }
         let scale = fractionDigits(for: code)
         let whole = amount == MoneyMath.round(amount, scale: 0)
         formatter.minimumFractionDigits = 0

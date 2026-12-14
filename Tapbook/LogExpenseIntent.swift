@@ -99,7 +99,7 @@ struct LogExpenseIntent: AppIntent {
     @Parameter(title: "Note")
     var note: String?
 
-    @Parameter(title: "Wallet", description: "Uses your default wallet when this is left empty.")
+    @Parameter(title: "Wallet", description: "Leave empty to follow Tapbook’s wallet preference.")
     var wallet: WalletEntity?
 
     @Parameter(title: "Date", description: "Uses the current time when this is left empty.")
@@ -118,7 +118,18 @@ struct LogExpenseIntent: AppIntent {
         if let category {
             resolvedCategory = category
         } else {
-            resolvedCategory = try await $category.requestValue(IntentDialog("Category"))
+            resolvedCategory = try await $category.requestValue(IntentDialog("What did you spend on?"))
+        }
+        let store = try StoreHub.openShared()
+        let available = store.wallets(includeArchived: false)
+        let ask = UserDefaults.standard.object(forKey: "askWallet") as? Bool ?? true
+        let walletID: String?
+        switch WalletChoice.resolve(fixed: wallet?.id, active: available.map(\.id), ask: ask) {
+        case .choose:
+            let selection = try await $wallet.requestValue(IntentDialog("How did you pay?"))
+            walletID = selection.id
+        case .use(let id): walletID = id
+        case .unavailable: throw StoreError.invalid("Choose an active wallet in Tapbook.")
         }
         // A cancelled prompt must stop the action before any write.
         let supplied = note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -131,11 +142,10 @@ struct LogExpenseIntent: AppIntent {
             noteText = supplied
         }
         try Task.checkCancellation()
-        let store = try StoreHub.openShared()
         try ExpenseLogger.commit(
             amount: resolvedAmount,
             categoryID: resolvedCategory.id,
-            walletID: wallet?.id,
+            walletID: walletID,
             note: noteText,
             occurredAt: date,
             store: store
@@ -174,7 +184,7 @@ struct CalculatedExpenseIntent: AppIntent {
     @Parameter(title: "Note")
     var note: String?
 
-    @Parameter(title: "Wallet", description: "Uses your default wallet when this is left empty.")
+    @Parameter(title: "Wallet", description: "Leave empty to follow Tapbook’s wallet preference.")
     var wallet: WalletEntity?
 
     @Parameter(title: "Date", description: "Uses the current time when this is left empty.")
@@ -196,7 +206,18 @@ struct CalculatedExpenseIntent: AppIntent {
         if let category {
             resolvedCategory = category
         } else {
-            resolvedCategory = try await $category.requestValue(IntentDialog("Category"))
+            resolvedCategory = try await $category.requestValue(IntentDialog("What did you spend on?"))
+        }
+        let store = try StoreHub.openShared()
+        let available = store.wallets(includeArchived: false)
+        let ask = UserDefaults.standard.object(forKey: "askWallet") as? Bool ?? true
+        let walletID: String?
+        switch WalletChoice.resolve(fixed: wallet?.id, active: available.map(\.id), ask: ask) {
+        case .choose:
+            let selection = try await $wallet.requestValue(IntentDialog("How did you pay?"))
+            walletID = selection.id
+        case .use(let id): walletID = id
+        case .unavailable: throw StoreError.invalid("Choose an active wallet in Tapbook.")
         }
         // A cancelled prompt must stop the action before any write.
         let supplied = note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -209,11 +230,10 @@ struct CalculatedExpenseIntent: AppIntent {
             noteText = supplied
         }
         try Task.checkCancellation()
-        let store = try StoreHub.openShared()
         try ExpenseLogger.commit(
             amount: resolvedAmount,
             categoryID: resolvedCategory.id,
-            walletID: wallet?.id,
+            walletID: walletID,
             note: noteText,
             occurredAt: date,
             store: store

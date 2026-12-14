@@ -636,6 +636,39 @@ final class TapbookTests: XCTestCase {
         XCTAssertEqual(draft.categoryID, health.id)
     }
 
+    func testAmountGroupingPreservesTypedDecimals() {
+        XCTAssertEqual(MoneyFormat.entry("12345678.00", code: "INR"), "1,23,45,678.00")
+        XCTAssertEqual(MoneyFormat.entry("1234.", code: "INR"), "1,234.")
+        XCTAssertEqual(MoneyFormat.entry("1234", code: "USD"), "1234")
+    }
+
+    func testWalletPromptPolicy() {
+        let ids = ["cash", "bank"]
+        XCTAssertEqual(WalletChoice.resolve(fixed: nil, active: ids, ask: true), .choose)
+        XCTAssertEqual(WalletChoice.resolve(fixed: nil, active: ids, ask: false), .use(nil))
+        XCTAssertEqual(WalletChoice.resolve(fixed: "bank", active: ids, ask: true), .use("bank"))
+        XCTAssertEqual(WalletChoice.resolve(fixed: nil, active: ["cash"], ask: true), .use("cash"))
+        XCTAssertEqual(WalletChoice.resolve(fixed: nil, active: [], ask: true), .unavailable)
+        XCTAssertEqual(WalletChoice.resolve(fixed: "old", active: ids, ask: true), .unavailable)
+    }
+
+    func testChosenWalletPersistsForShortcut() throws {
+        let store = try makeStore()
+        let wallets = store.wallets(includeArchived: false)
+        let selected = try XCTUnwrap(wallets.first { $0.id != store.activeWalletID() })
+        try ExpenseLogger.commit(amount: 52, categoryID: SeedID.food, walletID: selected.id, note: "Tea", store: store)
+        let saved = store.transactions(range: nil, walletID: nil, categoryID: nil, search: nil)
+        XCTAssertEqual(saved.count, 1)
+        XCTAssertEqual(saved.first?.walletID, selected.id)
+        XCTAssertEqual(saved.first?.note, "Tea")
+    }
+
+    func testWidgetCycleRollover() {
+        XCTAssertEqual(WidgetOptions.remainingDays(now: date(2024, 2, 29), day: 1, calendar: calendar), 1)
+        XCTAssertEqual(WidgetOptions.remainingDays(now: date(2024, 3, 4), day: 5, calendar: calendar), 1)
+        XCTAssertTrue(WidgetOptions().hidden)
+    }
+
     func testShortcutCalculation() throws {
         XCTAssertEqual(try ShortcutCalculation.amount("250 + 180 − 30", digits: 2), 400)
         XCTAssertEqual(try ShortcutCalculation.amount("0.1+0.2", digits: 2), 0.3)

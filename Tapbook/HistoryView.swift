@@ -6,6 +6,10 @@ struct HistoryView: View {
     @State private var filterID: String?
     @State private var onlyStars = false
     private var favourites: Set<String> { Set(stars.split(separator: ",").map(String.init)) }
+    @AppStorage("mask") private var mask = false
+    @State private var custom = false
+    @State private var from = Date()
+    @State private var through = Date()
     @State private var scope: HistoryScope = .month
     @State private var walletID: String?
     @State private var search = ""
@@ -15,7 +19,10 @@ struct HistoryView: View {
     var body: some View {
         let _ = model.revision
         let saved = favourites
-        let transactions = model.history(scope: scope, walletID: walletID, search: search).filter {
+        let calendar = Calendars.expense()
+        let end = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: through)) ?? through
+        let transactions = model.history(scope: custom ? .all : scope, walletID: walletID, search: search).filter {
+            (!custom || ($0.occurredAt >= calendar.startOfDay(for: from) && $0.occurredAt < end)) &&
             (filterID == nil || filterID == $0.categoryID) && (!onlyStars || saved.contains($0.id))
         }
         let groups = HistoryGrouping.groups(transactions, calendar: Calendars.expense())
@@ -24,7 +31,8 @@ struct HistoryView: View {
                 ScreenHeader(title: "Expenses", subtitle: scopeSubtitle(transactions))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
-                Picker("Period", selection: $scope) {
+                if !custom {
+                    Picker("Period", selection: $scope) {
                     ForEach(HistoryScope.allCases) { option in
                         Text(option.title.replacingOccurrences(of: "This ", with: "")).tag(option)
                     }
@@ -32,6 +40,11 @@ struct HistoryView: View {
                 .pickerStyle(.segmented)
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
+                } else {
+                    DatePicker("From", selection: $from, in: ...through, displayedComponents: .date)
+                    DatePicker("Through", selection: $through, in: from..., displayedComponents: .date)
+                    Button("Return to periods") { custom = false }
+                }
                 HStack(spacing: 8) {
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass")
@@ -45,20 +58,21 @@ struct HistoryView: View {
                     .background(Theme.card, in: Capsule())
                     walletMenu
                     Menu {
+                        Toggle("Custom dates", isOn: $custom)
                         Toggle("Favourites only", isOn: $onlyStars)
                         Picker("Category", selection: $filterID) {
                             Text("All categories").tag(nil as String?)
                             ForEach(model.categories) { Text($0.name).tag(Optional($0.id)) }
                         }
-                        Button("Reset filters") { filterID = nil; onlyStars = false; walletID = nil; search = "" }
-                    } label: { Image(systemName: filterID != nil || onlyStars ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle").font(.title2) }
+                        Button("Reset filters") { custom = false; filterID = nil; onlyStars = false; walletID = nil; search = "" }
+                    } label: { Image(systemName: custom || filterID != nil || onlyStars ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle").font(.title2) }
                     .accessibilityLabel("Filter transactions")
                 }
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }
             if groups.isEmpty {
-                Text(emptyTitle)
+                Text(custom || onlyStars || filterID != nil ? "No matches. Try clearing filters." : emptyTitle)
                     .font(.body)
                     .foregroundStyle(Theme.secondary)
                     .frame(maxWidth: .infinity, alignment: .center)
@@ -78,7 +92,7 @@ struct HistoryView: View {
                                 .font(.caption.weight(.bold))
                                 .tracking(0.8)
                             Spacer()
-                            Text(MoneyFormat.currency(group.net, code: model.settings.currencyCode))
+                            Text(mask ? "••••" : MoneyFormat.currency(group.net, code: model.settings.currencyCode))
                                 .font(.caption.weight(.semibold))
                         }
                         .foregroundStyle(group.net < 0 ? Theme.credit : Theme.tertiary)
@@ -87,6 +101,7 @@ struct HistoryView: View {
             }
         }
         .listStyle(.plain)
+        .readable(maxWidth: 820)
         .scrollContentBackground(.hidden)
         .readable()
         .sheet(item: $editing) { transaction in
@@ -135,7 +150,7 @@ struct HistoryView: View {
 
     private func scopeSubtitle(_ transactions: [Transaction]) -> String {
         let net = Analytics.net(of: transactions)
-        return MoneyFormat.currency(net, code: model.settings.currencyCode) + " net"
+        return mask ? "Amounts hidden" : MoneyFormat.currency(net, code: model.settings.currencyCode) + " net"
     }
 
     private var emptyTitle: String {
@@ -148,7 +163,7 @@ struct HistoryView: View {
         return HStack(spacing: 12) {
             EmojiBadge(emoji: category?.emoji ?? "•", color: Color(hex: category?.colorHex ?? "8E8E93"), size: 40)
             VStack(alignment: .leading, spacing: 2) {
-                Text(category?.name ?? "Expense")
+                Text((favourites.contains(transaction.id) ? "★ " : "") + (category?.name ?? "Expense"))
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(Theme.text)
                 if !transaction.note.isEmpty {

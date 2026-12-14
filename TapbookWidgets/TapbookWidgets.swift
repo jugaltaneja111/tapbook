@@ -4,6 +4,7 @@ import WidgetKit
 struct BudgetEntry: TimelineEntry {
     var date: Date
     var snapshot: WidgetSnapshot
+    var options = WidgetOptions.load()
 }
 
 struct BudgetProvider: TimelineProvider {
@@ -27,17 +28,25 @@ struct BudgetWidgetView: View {
     var entry: BudgetEntry
 
     var body: some View {
-        content
+        Group {
+            if entry.options.hidden {
+                Label("Log", systemImage: "plus.circle.fill").widgetAccentable()
+            } else { content.privacySensitive() }
+        }
+            .environment(\.colorScheme, scheme)
             .widgetURL(URL(string: "tapbook://log"))
             .containerBackground(for: .widget) {
                 switch family {
                 case .accessoryCircular, .accessoryRectangular, .accessoryInline:
                     AccessoryWidgetBackground()
                 default:
-                    Color(red: 0.07, green: 0.07, blue: 0.08)
+                    scheme == .dark ? Color.black : Color.white
                 }
             }
     }
+
+    @Environment(\.colorScheme) private var currentScheme
+    private var scheme: ColorScheme { entry.options.appearance == "light" ? .light : (entry.options.appearance == "dark" ? .dark : currentScheme) }
 
     @ViewBuilder
     private var content: some View {
@@ -86,15 +95,15 @@ struct BudgetWidgetView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(hasBudget ? "Left" : "Spent")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(.secondary)
             Text(MoneyFormat.currency(primaryAmount, code: entry.snapshot.currencyCode))
                 .font(.system(size: 28, weight: .bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(.primary)
                 .minimumScaleFactor(0.5)
                 .lineLimit(1)
             Text("Today \(MoneyFormat.currency(entry.snapshot.todaySpendDecimal, code: entry.snapshot.currencyCode))")
                 .font(.caption2)
-                .foregroundStyle(.white.opacity(0.55))
+                .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
@@ -104,21 +113,21 @@ struct BudgetWidgetView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("This cycle")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(.secondary)
                 Text(MoneyFormat.currency(entry.snapshot.cycleSpendDecimal, code: entry.snapshot.currencyCode))
                     .font(.system(size: 32, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                     .minimumScaleFactor(0.5)
                     .lineLimit(1)
                 if hasBudget {
                     progress
                     Text("Left \(MoneyFormat.currency(entry.snapshot.budgetLeftDecimal ?? 0, code: entry.snapshot.currencyCode))")
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(.secondary)
                 } else {
                     Text("Set a budget in Tapbook")
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.55))
+                        .foregroundStyle(.secondary)
                 }
             }
             Spacer(minLength: 0)
@@ -126,10 +135,10 @@ struct BudgetWidgetView: View {
                 Spacer()
                 Text("Log")
                     .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(scheme == .dark ? Color.black : Color.white)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
-                    .background(Color.white, in: Capsule())
+                    .background(entry.options.tint(scheme), in: Capsule())
             }
         }
     }
@@ -137,9 +146,9 @@ struct BudgetWidgetView: View {
     private var progress: some View {
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.12))
+                Capsule().fill(Color.primary.opacity(0.12))
                 Capsule()
-                    .fill(Color(red: 1, green: 0.42, blue: 0.29))
+                    .fill(entry.options.tint(scheme))
                     .frame(width: proxy.size.width * entry.snapshot.progressFraction)
             }
         }
@@ -173,5 +182,95 @@ struct TapbookBudgetWidget: Widget {
 struct TapbookWidgets: WidgetBundle {
     var body: some Widget {
         TapbookBudgetWidget()
+        ActionWidget(mode: .quick)
+        ActionWidget(mode: .today)
+        ActionWidget(mode: .pace)
+        ActionWidget(mode: .favourites)
+    }
+}
+
+
+private extension WidgetOptions {
+    func tint(_ scheme: ColorScheme) -> Color {
+        let dark = scheme == .dark
+        switch accent {
+        case "Ocean": return dark ? .cyan : .blue
+        case "Iris": return dark ? .indigo.opacity(0.95) : .purple
+        case "Coral": return dark ? .orange : .red
+        case "Rose": return .pink
+        case "Mono": return dark ? .white : .black
+        default: return dark ? .mint : Color(red: 0.01, green: 0.40, blue: 0.32)
+        }
+    }
+}
+
+private enum ShortcutWidgetMode: String {
+    case quick, today, pace, favourites
+    var title: String {
+        switch self {
+        case .quick: return "Quick Log"
+        case .today: return "Today"
+        case .pace: return "Daily budget"
+        case .favourites: return "Favourites"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .quick: return "plus.circle.fill"
+        case .today: return "sun.max.fill"
+        case .pace: return "calendar"
+        case .favourites: return "star.fill"
+        }
+    }
+}
+
+private struct ActionWidget: Widget {
+    let mode: ShortcutWidgetMode
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "Tapbook." + mode.rawValue, provider: BudgetProvider()) { entry in
+            ActionWidgetView(mode: mode, entry: entry)
+        }
+        .configurationDisplayName(Text(mode.title))
+        .description(Text(mode == .favourites ? "Choose a saved favourite to review." : "Tap to open expense entry."))
+        .supportedFamilies([.systemSmall, .accessoryRectangular, .accessoryCircular])
+    }
+}
+
+private struct ActionWidgetView: View {
+    @Environment(\.widgetFamily) private var family
+    @Environment(\.colorScheme) private var current
+    let mode: ShortcutWidgetMode
+    let entry: BudgetEntry
+    private var detail: String {
+        let data = entry.snapshot
+        if mode == .quick { return "Add expense" }
+        if mode == .favourites { return "Choose entry" }
+        if entry.options.hidden { return "Hidden" }
+        if data.updatedAt.timeIntervalSince1970 <= 0 { return "Open Tapbook" }
+        if mode == .today { return MoneyFormat.currency(data.todaySpendDecimal, code: data.currencyCode) }
+        guard let left = data.budgetLeftDecimal else { return "Set budget" }
+        let days = WidgetOptions.remainingDays(now: entry.date, day: entry.options.startDay, calendar: Calendars.expense())
+        return MoneyFormat.currency(max(0, left) / Decimal(days), code: data.currencyCode)
+    }
+
+    var body: some View {
+        let scheme: ColorScheme = entry.options.appearance == "light" ? .light : (entry.options.appearance == "dark" ? .dark : current)
+        VStack(alignment: .leading, spacing: 5) {
+            Image(systemName: mode.icon).font(.title2).widgetAccentable().foregroundStyle(entry.options.tint(scheme))
+            if family != .accessoryCircular {
+                if family == .systemSmall { Spacer() }
+                Text(mode.title).font(.caption.bold()).foregroundStyle(.secondary)
+                Text(detail).font(family == .systemSmall ? .title3.bold() : .caption.bold())
+                    .minimumScaleFactor(0.55).lineLimit(1)
+                    .privacySensitive(mode == .today || mode == .pace)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: family == .accessoryCircular ? .center : .leading)
+        .environment(\.colorScheme, scheme)
+        .widgetURL(URL(string: mode == .favourites ? "tapbook://favourites" : "tapbook://log"))
+        .containerBackground(for: .widget) {
+            if family == .systemSmall { scheme == .dark ? Color.black : Color.white }
+            else { AccessoryWidgetBackground() }
+        }
     }
 }

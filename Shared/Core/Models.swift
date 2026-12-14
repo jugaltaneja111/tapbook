@@ -514,3 +514,31 @@ private struct CodableTransaction: Codable {
 }
 
 extension WidgetSnapshot: Codable {}
+
+enum WalletChoice: Equatable {
+    case choose, use(String?), unavailable
+    static func resolve(fixed: String?, active: [String], ask: Bool) -> Self {
+        guard !active.isEmpty else { return .unavailable }
+        if let fixed { return active.contains(fixed) ? .use(fixed) : .unavailable }
+        if active.count == 1 { return .use(active.first) }
+        return ask ? .choose : .use(nil)
+    }
+}
+
+struct WidgetOptions: Codable {
+    var hidden = true
+    var accent = "Mint"
+    var appearance = "system"
+    var startDay = 1
+
+    static var url: URL { StoreLocation.resolve().directory.appendingPathComponent("widget-options.json") }
+    static func load() -> Self {
+        guard let data = try? Data(contentsOf: url), let value = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
+        return value
+    }
+
+    static func remainingDays(now: Date, day: Int, calendar: Calendar) -> Int {
+        let cycle = BudgetCycle.range(containing: now, startDay: day, calendar: calendar)
+        return max(1, calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: cycle.end).day ?? 1)
+    }
+}

@@ -1,9 +1,12 @@
 import SwiftUI
 import UIKit
+import LocalAuthentication
 
 @main
 struct TapbookApp: App {
     @AppStorage("tapbook.appearance") private var appearanceMode = "system"
+    @AppStorage("accent") private var accent = "Mint"
+    @AppStorage("hideWidget") private var hideWidget = true
     @State private var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
 
@@ -20,10 +23,11 @@ struct TapbookApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            ProtectedBook()
+                .onChange(of: [accent, appearanceMode, String(hideWidget)]) { _, _ in model.publishOptions() }
                 .environment(model)
                 .preferredColorScheme(appearanceMode == "dark" ? .dark : (appearanceMode == "light" ? .light : nil))
-                .tint(Theme.accent)
+                .tint(Theme.swatch(accent))
                 .onOpenURL { model.open($0) }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
@@ -84,9 +88,76 @@ struct RootView: View {
         .task(id: model.banner?.id) {
             guard model.banner != nil else { return }
             try? await Task.sleep(nanoseconds: 4_000_000_000)
-            if model.banner != nil {
+            if !Task.isCancelled, model.banner != nil {
                 model.dismissBanner()
             }
+        }
+    }
+}
+
+
+private struct ProtectedBook: View {
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("bookLock") private var enabled = false
+    @AppStorage("lockDelay") private var delay = 0
+    @State private var unlocked = !UserDefaults.standard.bool(forKey: "bookLock")
+    @State private var away: Date?
+    @State private var checking = false
+    @State private var failed = false
+    @State private var covers: [UIView] = []
+
+    var body: some View {
+        Group {
+            if enabled && !unlocked {
+                VStack(spacing: 20) {
+                    Image(systemName: "lock.fill").font(.largeTitle)
+                    Text("Tapbook is locked").font(.title2.bold())
+                    Button("Unlock", action: authenticate).buttonStyle(.borderedProminent).disabled(checking)
+                    if failed { Text("Unlock with your device passcode or biometrics.").font(.caption) }
+                }
+                .task { if phase == .active { authenticate() } }
+            } else {
+                RootView()
+            }
+        }
+        .onChange(of: enabled) { _, value in unlocked = true }
+        .onChange(of: phase) { _, next in
+            if next == .background {
+                away = Date()
+                if enabled && delay == 0 { unlocked = false }
+            }
+            if next == .active {
+                if enabled, let away, Date().timeIntervalSince(away) >= Double(delay) { unlocked = false }
+                away = nil
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            guard covers.isEmpty else { return }
+            for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+                for window in scene.windows where window.isKeyWindow {
+                    let cover = UIView(frame: window.bounds)
+                    cover.backgroundColor = .systemBackground
+                    cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                    cover.isUserInteractionEnabled = false
+                    window.addSubview(cover)
+                    covers.append(cover)
+                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            covers.forEach { $0.removeFromSuperview() }
+            covers = []
+        }
+    }
+
+    private func authenticate() {
+        guard !checking else { return }
+        checking = true
+        Task { @MainActor in
+            let ok = (try? await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "View your expenses")) == true
+            checking = false
+            failed = !ok
+            if ok && phase != .background { unlocked = true }
         }
     }
 }

@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import LocalAuthentication
 import UniformTypeIdentifiers
 
 extension UTType {
@@ -42,6 +43,15 @@ struct SettingsView: View {
                         Text("Dark").tag("dark")
                     }
                     .pickerStyle(.segmented)
+                }
+                Section {
+                    NavigationLink {
+                        List { BookPreferences() }
+                            .navigationTitle("Preferences")
+                            .navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        Label("Shortcuts, accent & privacy", systemImage: "slider.horizontal.3")
+                    }
                 }
                 Section {
                     Toggle(isOn: $calculator) { Label("Calculator row", systemImage: "plus.forwardslash.minus") }
@@ -485,5 +495,60 @@ private enum ExportChoice: String, CaseIterable, Identifiable {
         case .all: return .all
         case .custom: return .custom(start: start, end: end)
         }
+    }
+}
+
+
+private struct BookPreferences: View {
+    @AppStorage("askWallet") private var ask = true
+    @AppStorage("accent") private var accent = "Mint"
+    @AppStorage("hideWidget") private var hide = true
+    @AppStorage("mask") private var mask = false
+    @AppStorage("bookLock") private var lock = false
+    @AppStorage("lockDelay") private var delay = 0
+    @AppStorage("haptics") private var haptics = true
+    @State private var error = false
+    @State private var verifying = false
+
+    var body: some View {
+        Section {
+            Toggle("Ask how I paid", isOn: $ask)
+        } header: { Text("Shortcuts") } footer: {
+            Text("Leave Wallet empty in Log Expense. With multiple wallets, Tapbook asks after category and before your note. Turn this off to use the default. A preset wallet always wins.")
+        }
+        Section("Personalise") {
+            Picker("Accent", selection: $accent) {
+                ForEach(["Mint", "Ocean", "Iris", "Coral", "Rose", "Mono"], id: \.self) { name in
+                    Label { Text(name) } icon: { Circle().fill(Theme.swatch(name)).frame(width: 16, height: 16) }.tag(name)
+                }
+            }
+            Label("Save Expense", systemImage: "checkmark.circle.fill")
+                .font(.headline).frame(maxWidth: .infinity).padding(10)
+                .foregroundStyle(Theme.onAccent).background(Theme.swatch(accent), in: Capsule())
+                .accessibilityLabel("Accent preview, \(accent)")
+            Toggle("Keypad and save haptics", isOn: $haptics)
+        }
+        Section {
+            Toggle("Require device unlock", isOn: Binding(get: { lock }, set: { value in
+                verifying = true
+                Task { @MainActor in
+                    defer { verifying = false }
+                    let ok = try? await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Change Tapbook lock settings")
+                    if ok == true { lock = value } else { error = true }
+                }
+            })).disabled(verifying)
+            if lock {
+                Picker("Lock after leaving", selection: $delay) {
+                    Text("Immediately").tag(0)
+                    Text("1 minute").tag(60)
+                    Text("5 minutes").tag(300)
+                }
+            }
+            Toggle("Hide History and Analytics amounts", isOn: $mask)
+            Toggle("Hide widget amounts", isOn: $hide)
+        } header: { Text("Privacy") } footer: {
+            Text("Face ID, Touch ID or passcode protects the app. Shortcuts can still log expenses. The app switcher is covered automatically. Widget changes take effect on refresh.")
+        }
+        .alert("Device authentication was unsuccessful", isPresented: $error) { Button("OK") {} }
     }
 }

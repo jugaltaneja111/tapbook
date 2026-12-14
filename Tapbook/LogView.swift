@@ -12,6 +12,8 @@ struct LogView: View {
     @AppStorage("tapbook.calc") private var calculator = true
     @State private var subtotal: Decimal?
     @State private var subtract = false
+    @AppStorage("haptics") private var haptics = true
+    @Environment(\.horizontalSizeClass) private var size
     @State private var amountText = "0"
     @State private var noteText = ""
     @State private var isCredit = false
@@ -32,24 +34,16 @@ struct LogView: View {
         VStack(spacing: 0) {
             HStack {
                 walletMenu
-                Menu {
-                    let saved = Set(stars.split(separator: ",").map(String.init))
-                    let items: [Transaction] = saved.isEmpty ? [] : model.history(scope: .all, walletID: nil, search: "").filter { saved.contains($0.id) }
-                    if items.isEmpty { Text("Hold an entry in History to favourite it.") }
-                    ForEach(items) { item in
-                        Button((model.category(id: item.categoryID)?.name ?? "Expense") + " · " + MoneyFormat.currency(item.amount, code: model.settings.currencyCode, locale: .current) + " " + item.note) {
-                            useDraft(item)
-                        }.disabled(!model.activeWallets.contains { $0.id == item.walletID })
-                    }
-                } label: { Image(systemName: "star.fill").frame(width: 44, height: 44) }
-                .accessibilityLabel("Favourites")
+                Button { model.favouritePicker = true } label: {
+                    Image(systemName: stars.isEmpty ? "star" : "star.fill").frame(width: 44, height: 44)
+                }.accessibilityLabel("Favourites")
                 Spacer()
                 SettingsGear()
             }
             .padding(.horizontal, 16)
             .padding(.top, 4)
             ScrollView {
-                VStack(spacing: 16) {
+                VStack(spacing: 12) {
                     VStack(spacing: 2) {
                         Text(isCredit ? "Credit" : "Expense")
                             .font(.subheadline)
@@ -57,7 +51,7 @@ struct LogView: View {
                         HStack(alignment: .firstTextBaseline, spacing: 4) {
                             Text(CurrencyCatalog.symbol(for: model.settings.currencyCode))
                                 .font(.system(size: 32, weight: .semibold, design: .rounded))
-                            Text(amountText)
+                            Text(MoneyFormat.entry(amountText, code: model.settings.currencyCode))
                                 .font(.system(size: 56, weight: .bold, design: .rounded))
                                 .monospacedDigit()
                                 .contentTransition(.numericText())
@@ -95,9 +89,13 @@ struct LogView: View {
             .scrollDismissesKeyboard(.interactively)
             if !noteFocused {
                 if calculator || subtotal != nil { calculationBar }
-                Keypad(fractionDigits: digits, keyHeight: calculator ? 48 : 58) { key in
+                Keypad(fractionDigits: digits, keyHeight: size == .regular ? 62 : (calculator ? 48 : 58), clear: {
+                    amountText = "0"
+                    subtotal = nil
+                    subtract = false
+                }) { key in
                     amountText = AmountEntry.apply(key, to: amountText, fractionDigits: digits)
-                    keyCount += 1
+                    if haptics { keyCount += 1 }
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 8)
@@ -106,7 +104,10 @@ struct LogView: View {
                     .padding(.bottom, 8)
             }
         }
-        .readable()
+        .readable(maxWidth: size == .regular ? 640 : 520)
+        .sheet(isPresented: Binding(get: { model.favouritePicker }, set: { model.favouritePicker = $0 })) {
+            favouritesSheet
+        }
         .sensoryFeedback(.impact(weight: .light), trigger: keyCount)
         .sensoryFeedback(.success, trigger: saveCount)
         .toolbar {
@@ -189,7 +190,7 @@ struct LogView: View {
                             Text(category.name)
                                 .font(.system(size: 15, weight: .semibold))
                         }
-                        .padding(.horizontal, 14)
+                        .padding(.horizontal, 11)
                         .padding(.vertical, 10)
                         .foregroundStyle(Theme.text)
                         .background(selected ? color.opacity(0.18) : Theme.card, in: RoundedRectangle(cornerRadius: 16))
@@ -301,6 +302,41 @@ struct LogView: View {
     private var total: Decimal {
         let value = AmountEntry.decimal(from: amountText)
         return (subtotal ?? 0) + (subtract ? -value : value)
+    }
+
+    private var favouritesSheet: some View {
+        let ids = stars.split(separator: ",").map(String.init)
+        let items = ids.compactMap { model.savedEntry($0) }
+        return NavigationStack {
+            List {
+                if items.isEmpty {
+                    ContentUnavailableView("No favourites yet", systemImage: "star", description: Text("Hold an entry in History and choose Add favourite."))
+                }
+                ForEach(items) { item in
+                    Button {
+                        useDraft(item)
+                        model.favouritePicker = false
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(model.category(id: item.categoryID)?.name ?? "Expense").font(.headline)
+                                Text(model.wallet(id: item.walletID)?.name ?? "Unavailable").font(.caption).foregroundStyle(.secondary)
+                                if !item.note.isEmpty { Text(item.note).lineLimit(1) }
+                            }
+                            Spacer()
+                            MoneyText(amount: item.amount, code: model.settings.currencyCode, credit: item.isCredit)
+                        }
+                    }
+                    .disabled(!model.activeWallets.contains { $0.id == item.walletID })
+                    .swipeActions {
+                        Button("Remove", role: .destructive) { stars = ids.filter { $0 != item.id }.joined(separator: ",") }
+                    }
+                }
+            }
+            .navigationTitle("Favourites")
+            .toolbar { Button("Done") { model.favouritePicker = false } }
+        }
+        .presentationDetents([.medium, .large])
     }
 
     private var calculationBar: some View {
@@ -433,7 +469,7 @@ struct LogView: View {
             logDay = .today
             notePrompt = false
             noteFocused = false
-            saveCount += 1
+            if haptics { saveCount += 1 }
         } catch {
             model.show(error)
         }

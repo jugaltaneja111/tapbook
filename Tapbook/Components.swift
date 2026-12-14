@@ -18,6 +18,7 @@ struct SettingsGear: View {
 }
 
 struct ScreenHeader: View {
+    @AppStorage("mask") private var mask = false
     var title: String
     var subtitle: String?
 
@@ -34,6 +35,9 @@ struct ScreenHeader: View {
                 }
             }
             HStack {
+                Button { mask.toggle() } label: {
+                    Image(systemName: mask ? "eye.slash" : "eye").frame(width: 44, height: 44)
+                }.accessibilityLabel(mask ? "Show amounts" : "Hide amounts")
                 Spacer()
                 SettingsGear()
             }
@@ -72,6 +76,7 @@ struct FilterPills<Option: Identifiable & Hashable>: View {
 struct Keypad: View {
     var fractionDigits: Int
     var keyHeight: CGFloat
+    var clear: () -> Void
     var onKey: (AmountKey) -> Void
 
     private let keys: [AmountKey] = [
@@ -96,6 +101,9 @@ struct Keypad: View {
                 .disabled(key == .decimal && fractionDigits == 0)
                 .opacity(key == .decimal && fractionDigits == 0 ? 0.35 : 1)
                 .accessibilityLabel(accessibility(key))
+                .simultaneousGesture(LongPressGesture(minimumDuration: 0.55).onEnded { _ in
+                    if key == .backspace { clear() }
+                })
             }
         }
     }
@@ -188,13 +196,14 @@ struct ShareFile: Identifiable, Equatable {
 }
 
 struct MoneyText: View {
+    @AppStorage("mask") private var mask = false
     var amount: Decimal
     var code: String
     var credit: Bool = false
     var weight: Font.Weight = .semibold
 
     var body: some View {
-        Text(display)
+        Text(mask ? "••••" : display)
             .font(.system(size: 17, weight: weight, design: .rounded))
             .foregroundStyle(credit ? Theme.credit : Theme.text)
             .monospacedDigit()
