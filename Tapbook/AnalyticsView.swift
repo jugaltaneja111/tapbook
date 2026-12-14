@@ -414,11 +414,18 @@ private struct DrillView: View {
                     ForEach(transactions) { transaction in
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(model.category(id: transaction.categoryID)?.name ?? "Expense")
-                                if !transaction.note.isEmpty {
-                                    Text(transaction.note)
-                                        .font(.caption)
-                                        .foregroundStyle(Theme.secondary)
+                                let note = transaction.note.trimmingCharacters(in: .whitespacesAndNewlines)
+                                let category = model.category(id: transaction.categoryID)?.name ?? "Expense"
+                                if drill.categoryID != nil {
+                                    Text(note.isEmpty ? category : note)
+                                        .font(.headline)
+                                } else {
+                                    Text(category)
+                                    if !note.isEmpty {
+                                        Text(note)
+                                            .font(.caption)
+                                            .foregroundStyle(Theme.secondary)
+                                    }
                                 }
                                 Text(transaction.occurredAt.formatted(date: .abbreviated, time: .shortened))
                                     .font(.caption2)
