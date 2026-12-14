@@ -150,6 +150,8 @@ if not isinstance(action, dict):
 if action.get("isDiscoverable") is not True:
     raise SystemExit(f"LogExpenseIntent is not discoverable: {action.get('isDiscoverable')!r}")
 shortcuts = metadata.get("autoShortcuts") or []
+if not shortcuts:
+    raise SystemExit("autoShortcuts is missing from extract.actionsdata")
 phrases = [
     phrase.get("key", "")
     for shortcut in shortcuts

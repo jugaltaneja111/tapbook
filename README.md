@@ -7,7 +7,7 @@ The log screen is the home screen: a wallet pill, a large amount, category chips
 ## Download the app
 
 1. Open the [Releases page](https://github.com/jugaltaneja111/tapbook/releases).
-2. Open the latest release, named **Tapbook 1.1.0**.
+2. Open the latest release, named **Tapbook 1.2.0**.
 3. Under **Assets**, download **Tapbook.ipa**.
 
 That file is not signed with a paid Apple certificate. [Sideloadly](https://sideloadly.io), Feather, ESign, or Flarestore signs it when you install it. You do not need a paid Apple Developer account for Sideloadly.
@@ -79,54 +79,36 @@ Export CSV from Settings for this cycle, last cycle, this year, all time, or a c
 
 **Back up to a file** writes a `.tapbook` JSON archive of wallets, categories, expenses, and settings. Save it in Files or iCloud Drive. **Restore from a file** replaces what is on the phone after you confirm. A file that is not a Tapbook backup is refused and the current expenses stay.
 
-## Log from a shortcut
+## Log from Shortcuts
 
-Unsigned shortcut files are rejected by Shortcuts, so Tapbook does not import one. In Settings, **Add Shortcut** opens this iCloud link, which shows the iOS Add Shortcut preview:
+Open Tapbook once after installing. Shortcuts then lists **Tapbook → Log Expense**. That action asks how much, shows the categories from Settings, asks for an optional note, and writes the expense without opening Tapbook. **Other** still needs a note. The wallet and date are optional: the default wallet and the current time are used when you skip them. The confirmation is a dialog such as “Saved ₹150 · Food”.
 
-https://www.icloud.com/shortcuts/24900f61ad4e42b5b4a4b9b16412eb93
+**Back Tap or the Action Button.**
 
-**Build it manually** lists these actions if you would rather make the shortcut yourself:
+1. Open the Shortcuts app.
+2. Find **Tapbook**, then **Log Expense**.
+3. On the iPhone: **Settings → Accessibility → Touch → Back Tap**.
+4. Choose Double Tap or Triple Tap.
+5. Under Shortcuts, choose **Log Expense**.
 
-1. Ask for Number, prompt **How much?**
-2. List, containing your category names (the sheet lists the names currently in Tapbook)
-3. Choose from List, prompt **Category**
-4. Ask for Input, type Text, prompt **Note (optional)**
-5. URL Encode the note
-6. URL `tapbook://log?amount=[Provided Input]&category=[Chosen Item]&note=[URL Encoded Text]`
-7. Open URLs
-8. Wait 1 second
-9. Go to Home Screen
+The same action can be assigned to the Action Button. Say “Log expense in Tapbook” for Siri. The next time you open Tapbook, History includes the expense and the widgets refresh.
 
-Tapbook saves as soon as that link has an amount and a category it recognises. **Other** still needs a note. If something is missing, the keypad opens with the valid pieces filled in. A plain `tapbook://log` or `tapbook://log?amount=150` only opens the keypad.
+If you rename or add a category, open Tapbook once so the Shortcuts picker shows the new name.
 
-Optional query items: `wallet` (matched by name, otherwise the default wallet), `date=today` or `date=yesterday`, and `credit=1`. Amounts can be `150`, `150.5`, or `150,5`.
-
-If you rename or add a category, change the List inside the shortcut to match. The category section in Settings says the same thing.
-
-Then attach the shortcut to Back Tap, the Lock Screen, or Siri using the rows under Quick launch.
-
-## Back Tap, Siri, and the Lock Screen
-
-Open Tapbook once after installing. The Quick launch steps are the ones to follow. The notes below are the same actions if you build a shortcut yourself.
-
-**Siri.** Say “Log expense in Tapbook” or “Add expense in Tapbook”. Siri asks for the amount and category. The wallet and note are optional. The default wallet is used when you skip the wallet. Tapbook writes the expense without coming to the front and refreshes the widgets.
-
-**Back Tap.**
-
-1. In Shortcuts, make a shortcut that runs **Log Expense**.
-2. On the iPhone: **Settings → Accessibility → Touch → Back Tap**.
-3. Choose Double Tap or Triple Tap, then the shortcut.
-
-**Widgets.** Touch and hold the Lock Screen or Home Screen and add Tapbook. The Lock Screen circle and rectangle show what is left of the budget, or the cycle spend when no budget is set. The Home Screen widgets show the cycle and a Log button. Tapping one opens `tapbook://log`.
-
-**If Shortcuts never lists Tapbook’s App Intent.** That is expected after a sideload. Use the shortcut above. It talks to Tapbook with a link:
+**If Shortcuts does not list Tapbook,** use a link. It still saves when the amount and category are present, and otherwise opens the keypad:
 
 - `tapbook://log` opens the keypad
 - `tapbook://log?amount=120` opens the keypad with 120 filled in
 - `tapbook://log?amount=150&category=Food&note=Coffee` saves immediately
 - add `&wallet=Cash`, `&date=yesterday`, or `&credit=1` when you need them
 
-The same Settings page, **Back Tap, Siri & Lock Screen**, repeats these steps on the phone.
+Amounts can be `150`, `150.5`, or `150,5`. A category match ignores case, a unique prefix of at least four letters (`Healt` matches Health), and a single-character typo.
+
+## Back Tap, Siri, and the Lock Screen
+
+The Settings page **Back Tap steps** is the same list as above.
+
+**Widgets.** Touch and hold the Lock Screen or Home Screen and add Tapbook. The Lock Screen circle and rectangle show what is left of the budget, or the cycle spend when no budget is set. The Home Screen widgets show the cycle and a Log button. Tapping one opens `tapbook://log`.
 
 Settings → About shows whether the app and widget are sharing a folder, a keychain, or only the app’s private folder.
 

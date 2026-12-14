@@ -595,6 +595,65 @@ final class TapbookTests: XCTestCase {
         XCTAssertEqual(draft.categoryID, health.id)
     }
 
+    func testIntentSaveWritesOnceUsesTheDefaultWalletAndRequiresANoteForOther() throws {
+        let store = try makeStore()
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let when = Date(timeIntervalSince1970: 1_699_000_000)
+        let message = try ExpenseLogger.commit(
+            amount: 150,
+            categoryID: SeedID.food,
+            note: "Lunch",
+            occurredAt: when,
+            now: now,
+            store: store
+        )
+        XCTAssertEqual(message, "Saved \(MoneyFormat.currency(150, code: "INR", locale: Locale(identifier: "en_IN"))) · Food")
+        XCTAssertTrue(message.contains("150"))
+        XCTAssertTrue(message.contains("· Food"))
+        var rows = store.transactions(range: nil, walletID: nil, categoryID: nil, search: nil)
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows[0].walletID, SeedID.cash)
+        XCTAssertEqual(rows[0].note, "Lunch")
+        XCTAssertEqual(rows[0].source, TransactionSource.siri)
+        XCTAssertEqual(rows[0].occurredAt.timeIntervalSince1970, when.timeIntervalSince1970, accuracy: 1)
+
+        let duplicate = try ExpenseLogger.commit(
+            amount: 150,
+            categoryID: SeedID.food,
+            note: "Lunch",
+            now: now.addingTimeInterval(1),
+            store: store
+        )
+        XCTAssertEqual(duplicate, message)
+        XCTAssertEqual(store.transactions(range: nil, walletID: nil, categoryID: nil, search: nil).count, 1)
+
+        _ = try ExpenseLogger.commit(
+            amount: 150,
+            categoryID: SeedID.food,
+            note: "Lunch",
+            now: now.addingTimeInterval(6),
+            store: store
+        )
+        XCTAssertEqual(store.transactions(range: nil, walletID: nil, categoryID: nil, search: nil).count, 2)
+
+        XCTAssertThrowsError(try ExpenseLogger.commit(amount: 0, categoryID: SeedID.food, now: now, store: store))
+        XCTAssertThrowsError(try ExpenseLogger.commit(amount: 20, categoryID: SeedID.other, note: " ", now: now, store: store)) { error in
+            guard case StoreError.invalid = error else { return XCTFail("\(error)") }
+        }
+        let other = try ExpenseLogger.commit(
+            amount: 20,
+            categoryID: SeedID.other,
+            walletID: SeedID.bank,
+            note: "Misc",
+            now: now.addingTimeInterval(10),
+            store: store
+        )
+        XCTAssertTrue(other.contains("· Other"))
+        rows = store.transactions(range: nil, walletID: SeedID.bank, categoryID: nil, search: nil)
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows[0].categoryID, SeedID.other)
+    }
+
     func testWholeRupeesDropTrailingZerosAndAZeroPreviousPeriodIsNotAChange() {
         let whole = MoneyFormat.currency(150, code: "INR", locale: Locale(identifier: "en_IN"))
         XCTAssertFalse(whole.contains(".00"))
