@@ -114,13 +114,12 @@ struct HistoryView: View {
             EditTransactionView(transaction: transaction)
                 .environment(model)
         }
-        .confirmationDialog(
+        .alert(
             "Delete this expense?",
             isPresented: Binding(
                 get: { pendingDelete != nil },
                 set: { if !$0 { pendingDelete = nil } }
-            ),
-            titleVisibility: .visible
+            )
         ) {
             Button("Delete", role: .destructive) {
                 if let pendingDelete {

@@ -223,10 +223,9 @@ struct SettingsView: View {
             .sheet(isPresented: $editingCycle) {
                 cycleSheet
             }
-            .confirmationDialog(
+            .alert(
                 "Delete \(deletingCategory?.name ?? "this category")?",
-                isPresented: Binding(get: { deletingCategory != nil }, set: { if !$0 { deletingCategory = nil } }),
-                titleVisibility: .visible
+                isPresented: Binding(get: { deletingCategory != nil }, set: { if !$0 { deletingCategory = nil } })
             ) {
                 Button("Delete", role: .destructive) {
                     if let deletingCategory {
@@ -248,10 +247,9 @@ struct SettingsView: View {
                 model.show(error)
             }
         }
-        .confirmationDialog(
+        .alert(
             "Replace everything in Tapbook with this backup?",
-            isPresented: $confirmingRestore,
-            titleVisibility: .visible
+            isPresented: $confirmingRestore
         ) {
             Button("Replace", role: .destructive) {
                 guard let pendingURL else { return }

@@ -183,8 +183,9 @@ private struct WalletEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button("Save", action: save) }
             }
-            .confirmationDialog("Delete this wallet?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+            .alert("Delete this wallet?", isPresented: $confirmingDelete) {
                 Button("Delete", role: .destructive, action: delete)
+                Button("Cancel", role: .cancel) {}
             }
         }
     }
@@ -343,8 +344,9 @@ struct CategoryEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             }
             .sheet(isPresented: $browsing) { EmojiLibrary(selection: $emoji) }
-            .confirmationDialog("Delete this category?", isPresented: $confirmingDelete) {
+            .alert("Delete this category?", isPresented: $confirmingDelete) {
                 Button("Delete", role: .destructive, action: delete)
+                Button("Cancel", role: .cancel) {}
             }
         }
         .presentationDragIndicator(.visible)
