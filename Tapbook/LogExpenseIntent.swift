@@ -131,15 +131,12 @@ struct LogExpenseIntent: AppIntent {
         case .use(let id): walletID = id
         case .unavailable: throw StoreError.invalid("Choose an active wallet in Tapbook.")
         }
-        // Every category needs a note. A cancelled prompt must stop the action before any write.
+        // The Shortcut asks for a note on every category, but the note is optional, so a blank
+        // answer saves. A cancelled prompt must stop the action before any write.
         var noteText = NoteRule.cleaned(note)
         if noteText.isEmpty {
-            let answer: String = try await $note.requestValue(IntentDialog("Add a note"))
+            let answer: String = try await $note.requestValue(IntentDialog("Note (optional)"))
             noteText = NoteRule.cleaned(answer)
-        }
-        if noteText.isEmpty {
-            let retry: String = try await $note.requestValue(IntentDialog("A note is needed. What was this for?"))
-            noteText = NoteRule.cleaned(retry)
         }
         try Task.checkCancellation()
         let outcome = try ExpenseLogger.commit(
@@ -221,15 +218,12 @@ struct CalculatedExpenseIntent: AppIntent {
         case .use(let id): walletID = id
         case .unavailable: throw StoreError.invalid("Choose an active wallet in Tapbook.")
         }
-        // Every category needs a note. A cancelled prompt must stop the action before any write.
+        // The Shortcut asks for a note on every category, but the note is optional, so a blank
+        // answer saves. A cancelled prompt must stop the action before any write.
         var noteText = NoteRule.cleaned(note)
         if noteText.isEmpty {
-            let answer: String = try await $note.requestValue(IntentDialog("Add a note"))
+            let answer: String = try await $note.requestValue(IntentDialog("Note (optional)"))
             noteText = NoteRule.cleaned(answer)
-        }
-        if noteText.isEmpty {
-            let retry: String = try await $note.requestValue(IntentDialog("A note is needed. What was this for?"))
-            noteText = NoteRule.cleaned(retry)
         }
         try Task.checkCancellation()
         let outcome = try ExpenseLogger.commit(

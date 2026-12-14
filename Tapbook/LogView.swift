@@ -34,7 +34,6 @@ struct LogView: View {
     @State private var pickingDate = false
     @State private var keyCount = 0
     @State private var saveCount = 0
-    @State private var notePrompt = false
     @State private var linkHint: String?
     @FocusState private var noteFocused: Bool
 
@@ -210,11 +209,6 @@ struct LogView: View {
         model.categories.first { $0.id == categoryID }
     }
 
-    /// Every category needs a note before the entry can be saved.
-    private var noteMissing: Bool {
-        !NoteRule.isSatisfied(noteText)
-    }
-
     private var categoryRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
@@ -224,10 +218,6 @@ struct LogView: View {
                     Button {
                         categoryID = category.id
                         suggestWallet(for: category.id)
-                        // Once the amount is in, move straight on to the note it still needs.
-                        if noteMissing && AmountEntry.decimal(from: amountText) > 0 {
-                            noteFocused = true
-                        }
                     } label: {
                         HStack(spacing: 8) {
                             Text(category.emoji).font(.title3)
@@ -275,15 +265,11 @@ struct LogView: View {
 
     private var noteRow: some View {
         VStack(alignment: .leading, spacing: 4) {
-            TextField("What was this?", text: $noteText)
+            // A note is optional for every category.
+            TextField("Add note", text: $noteText)
                 .focused($noteFocused)
                 .font(.system(size: 16))
                 .foregroundStyle(Theme.text)
-            if noteMissing && (notePrompt || AmountEntry.decimal(from: amountText) > 0) {
-                Text(notePrompt ? NoteRule.missingMessage : "Each entry needs a short note, like “Ironing”.")
-                    .font(.caption)
-                    .foregroundStyle(notePrompt ? Theme.destructive : Theme.tertiary)
-            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -319,8 +305,7 @@ struct LogView: View {
 
     private var canSave: Bool {
         let amount = AmountEntry.decimal(from: amountText)
-        let note = noteText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return amount > 0 && walletID != nil && categoryID != nil && NoteRule.isSatisfied(note)
+        return amount > 0 && walletID != nil && categoryID != nil
     }
 
     private var isToday: Bool {
@@ -430,7 +415,6 @@ struct LogView: View {
                     noteText = item.note
                     isCredit = item.credit
                     logDay = .today
-                    notePrompt = false
                     linkHint = nil
                     model.favouritePicker = false
                 } label: {
@@ -540,7 +524,6 @@ struct LogView: View {
         noteText = item.note
         isCredit = item.isCredit
         logDay = .today
-        notePrompt = false
         linkHint = nil
     }
 
@@ -612,11 +595,6 @@ struct LogView: View {
     private func save() {
         guard let walletID, let categoryID else { return }
         let note = noteText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !NoteRule.isSatisfied(note) {
-            notePrompt = true
-            noteFocused = true
-            return
-        }
         let amount = AmountEntry.decimal(from: amountText)
         guard amount > 0 else { return }
         let draft = TransactionDraft(
@@ -635,7 +613,6 @@ struct LogView: View {
             noteText = ""
             isCredit = false
             logDay = .today
-            notePrompt = false
             noteFocused = false
             if haptics { saveCount += 1 }
         } catch {

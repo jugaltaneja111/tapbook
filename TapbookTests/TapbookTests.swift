@@ -790,21 +790,17 @@ final class TapbookTests: XCTestCase {
         XCTAssertEqual(commaDraft.amount, DecimalCoding.decode("150.5") ?? -1)
         XCTAssertEqual(commaDraft.walletID, "cash")
 
-        let missingNote = URL(string: "tapbook://log?amount=20&category=other")!
-        guard case let .prefill(otherSeed) = LogLink.handoff(missingNote, categories: categories, wallets: wallets) else {
-            return XCTFail("Other without a note should open the keypad")
-        }
-        XCTAssertEqual(otherSeed.category, "Other")
-        XCTAssertEqual(otherSeed.hint, NoteRule.missingMessage)
-
-        // Every category needs a note, not only Other.
-        for link in ["tapbook://log?amount=20&category=food", "tapbook://log?amount=20&category=food&note=%20%20"] {
-            guard case let .prefill(foodSeed) = LogLink.handoff(URL(string: link)!, categories: categories, wallets: wallets) else {
-                return XCTFail("Food without a note should open the keypad: \(link)")
+        // A note is optional for every category, Other included, so these links save.
+        for link in [
+            "tapbook://log?amount=20&category=other",
+            "tapbook://log?amount=20&category=food",
+            "tapbook://log?amount=20&category=food&note=%20%20",
+        ] {
+            guard case let .save(noNote) = LogLink.handoff(URL(string: link)!, categories: categories, wallets: wallets) else {
+                return XCTFail("A link without a note should save: \(link)")
             }
-            XCTAssertEqual(foodSeed.category, "Food")
-            XCTAssertEqual(foodSeed.amountText, "20")
-            XCTAssertEqual(foodSeed.hint, NoteRule.missingMessage)
+            XCTAssertEqual(noNote.amount, 20)
+            XCTAssertEqual(noNote.note, "")
         }
 
         let unknown = URL(string: "tapbook://log?amount=20&category=Rent")!
@@ -896,10 +892,6 @@ final class TapbookTests: XCTestCase {
     func testShortcutNoteAndWalletValidation() throws {
         let store = try makeStore()
         let now = Date()
-        XCTAssertThrowsError(try ExpenseLogger.commit(amount: 25, categoryID: SeedID.food, note: "  ", now: now, store: store)) { error in
-            XCTAssertEqual(error as? StoreError, StoreError.invalid(NoteRule.missingMessage))
-        }
-        XCTAssertThrowsError(try ExpenseLogger.commit(amount: 25, categoryID: SeedID.food, now: now, store: store))
         try ExpenseLogger.commit(amount: 25, categoryID: SeedID.food, note: "  tea  ", now: now, store: store)
         XCTAssertThrowsError(try ExpenseLogger.commit(amount: 25, categoryID: SeedID.food, walletID: "missing", note: "tea", store: store))
         XCTAssertThrowsError(try ExpenseLogger.commit(amount: 25, categoryID: "missing", note: "tea", store: store))
@@ -908,7 +900,7 @@ final class TapbookTests: XCTestCase {
         XCTAssertEqual(rows.first?.note, "tea")
     }
 
-    func testIntentSaveWritesOnceUsesTheDefaultWalletAndRequiresANoteForEveryCategory() throws {
+    func testIntentSaveWritesOnceUsesTheDefaultWalletAndAllowsABlankNoteForEveryCategory() throws {
         let store = try makeStore()
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let when = Date(timeIntervalSince1970: 1_699_000_000)
@@ -970,11 +962,15 @@ final class TapbookTests: XCTestCase {
         XCTAssertEqual(store.transactions(range: nil, walletID: nil, categoryID: nil, search: nil).count, 3)
 
         XCTAssertThrowsError(try ExpenseLogger.commit(amount: 0, categoryID: SeedID.food, note: "Lunch", now: now, store: store))
+        // A blank note saves for every category, Other included.
         for categoryID in [SeedID.other, SeedID.food, SeedID.bills] {
-            XCTAssertThrowsError(try ExpenseLogger.commit(amount: 20, categoryID: categoryID, note: " ", now: now, store: store)) { error in
-                guard case StoreError.invalid = error else { return XCTFail("\(error)") }
-            }
+            let blank = try ExpenseLogger.commit(amount: 20, categoryID: categoryID, note: " ", now: now.addingTimeInterval(9), store: store)
+            XCTAssertTrue(blank.saved)
         }
+        let blankRows = store.transactions(range: nil, walletID: nil, categoryID: nil, search: nil).filter { $0.note.isEmpty }
+        XCTAssertEqual(blankRows.count, 3)
+        let noNote = try ExpenseLogger.commit(amount: 21, categoryID: SeedID.other, now: now.addingTimeInterval(9), store: store)
+        XCTAssertTrue(noNote.saved)
         let other = try ExpenseLogger.commit(
             amount: 20,
             categoryID: SeedID.other,

@@ -206,10 +206,6 @@ enum LogLink {
         guard let amount = fields.amount, amount > 0 else {
             return .prefill(seed(from: fields, categoryName: category.name, hint: "Enter an amount."))
         }
-        // Every category needs a note, so a link without one opens the keypad instead of saving.
-        guard NoteRule.isSatisfied(note) else {
-            return .prefill(seed(from: fields, categoryName: category.name, hint: NoteRule.missingMessage))
-        }
         let wallet = matchWallet(fields.wallet, in: wallets) ?? defaultWallet(in: wallets)
         guard let wallet else {
             return .prefill(seed(from: fields, categoryName: category.name, hint: "Add a wallet first."))

@@ -51,7 +51,7 @@ Open the **Log** tab. It is the middle tab and the one Tapbook opens on.
 1. Tap a wallet. Tapbook remembers the last one.
 2. Type the amount on the keypad. The symbol follows the currency in Settings. The default is Indian rupees (₹).
 3. Tap a category.
-4. Add a short note. Every entry needs one, whatever the category.
+4. Add a note if you want one. It is optional for every category.
 5. Turn on **Credit** for a refund or money coming in. Credits are green and are subtracted from the day’s net, the cycle spend, and the budget.
 6. Leave the date on **Today**, or choose **Yesterday** or **Pick Date**.
 7. Tap **Save**.
@@ -81,7 +81,7 @@ Export CSV from Settings for this cycle, last cycle, this year, all time, or a c
 
 ## Log from Shortcuts
 
-Open Tapbook once after installing. Choose **Tapbook → Log Expense** in Shortcuts. Leave Amount, Category, Wallet and Note empty. Tapbook asks for the amount, category, payment wallet when needed and note. Every category needs a note. Cancel stops the save. If the same expense arrives twice within a few seconds for the same date, the second one is not saved and Shortcuts says so. A fixed wallet overrides the prompt.
+Open Tapbook once after installing. Choose **Tapbook → Log Expense** in Shortcuts. Leave Amount, Category, Wallet and Note empty. Tapbook asks for the amount, category, payment wallet when needed and a note, which you can leave blank for any category. Cancel stops the save. If the same expense arrives twice within a few seconds for the same date, the second one is not saved and Shortcuts says so. A fixed wallet overrides the prompt.
 
 Settings → **Export CSV** and **Back up to a file** open the iOS share sheet. **Restore from a file** replaces the data on the phone after you confirm.
 
@@ -97,7 +97,7 @@ The same action can be assigned to the Action Button. Say “Log expense in Tapb
 
 If you rename or add a category, open Tapbook once so the Shortcuts picker shows the new name.
 
-**If Shortcuts does not list Tapbook,** use a link. It still saves when the amount, category and note are present, and otherwise opens the keypad:
+**If Shortcuts does not list Tapbook,** use a link. It still saves when the amount and category are present, and otherwise opens the keypad:
 
 - `tapbook://log` opens the keypad
 - `tapbook://log?amount=120` opens the keypad with 120 filled in

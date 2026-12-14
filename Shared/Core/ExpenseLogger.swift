@@ -1,23 +1,10 @@
 import Foundation
 
-/// Every entry needs a short note, whatever its category. The Log screen, the edit screen,
-/// log links and the Shortcut all check notes here, so the rule never depends on a category's name.
+/// A note is optional for every category. The Log screen, the edit screen, log links and
+/// the Shortcut all trim notes here, and no rule depends on a category's name.
 enum NoteRule {
-    static let missingMessage = "Add a short note, like “Lunch” or “Auto to office”."
-
     static func cleaned(_ note: String?) -> String {
         (note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    static func isSatisfied(_ note: String?) -> Bool {
-        !cleaned(note).isEmpty
-    }
-
-    /// Returns the trimmed note, or throws when it is empty.
-    static func require(_ note: String?) throws -> String {
-        let text = cleaned(note)
-        guard !text.isEmpty else { throw StoreError.invalid(missingMessage) }
-        return text
     }
 }
 
@@ -49,7 +36,7 @@ enum ExpenseLogger {
         guard let category = store.categories().first(where: { $0.id == categoryID }) else {
             throw StoreError.invalid("That category is no longer in Tapbook.")
         }
-        let cleaned = try NoteRule.require(note)
+        let cleaned = NoteRule.cleaned(note)
         guard let resolvedWallet = walletID ?? store.activeWalletID() else {
             throw StoreError.invalid("Add a wallet in Tapbook first.")
         }
