@@ -270,17 +270,13 @@ final class AppModel {
             currencyCode: settings.currencyCode,
             calendar: calendar
         )
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Tapbook.csv")
-        try Data(csv.utf8).write(to: url, options: .atomic)
-        return url
+        return try ExportFiles.write(text: csv, name: "Tapbook.csv")
     }
 
     func makeBackup() throws -> URL {
         guard let store else { throw StoreError.invalid("Tapbook isn't ready.") }
         let data = try ArchiveCoding.encode(store.exportArchive())
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Tapbook.tapbook")
-        try data.write(to: url, options: .atomic)
-        return url
+        return try ExportFiles.write(data: data, name: "Tapbook.tapbook")
     }
 
     func restore(from url: URL) throws {

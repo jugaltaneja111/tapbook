@@ -7,7 +7,7 @@ The log screen is the home screen: a wallet pill, a large amount, category chips
 ## Download the app
 
 1. Open the [Releases page](https://github.com/jugaltaneja111/tapbook/releases).
-2. Open the latest release, named **Tapbook 1.2.0**.
+2. Open the latest release, named **Tapbook 1.2.1**.
 3. Under **Assets**, download **Tapbook.ipa**.
 
 That file is not signed with a paid Apple certificate. [Sideloadly](https://sideloadly.io), Feather, ESign, or Flarestore signs it when you install it. You do not need a paid Apple Developer account for Sideloadly.
@@ -81,7 +81,9 @@ Export CSV from Settings for this cycle, last cycle, this year, all time, or a c
 
 ## Log from Shortcuts
 
-Open Tapbook once after installing. Shortcuts then lists **Tapbook → Log Expense**. That action asks how much, shows the categories from Settings, asks for an optional note, and writes the expense without opening Tapbook. **Other** still needs a note. The wallet and date are optional: the default wallet and the current time are used when you skip them. The confirmation is a dialog such as “Saved ₹150 · Food”.
+Open Tapbook once after installing. Shortcuts then lists **Tapbook → Log Expense**. Leave Amount, Category, and Note empty in the shortcut. Do not set Note to Ask Each Time. Tapbook then asks for the amount, then the category, then the note, and saves without opening. **Other** still needs a note. A blank note is saved as no note. Wallet and Date stay under Show More and are not asked; the default wallet and the current time are used. The confirmation is a dialog such as “Saved ₹150 · Food”.
+
+Settings → **Export CSV** and **Back up to a file** open the iOS share sheet. **Restore from a file** replaces the data on the phone after you confirm.
 
 **Back Tap or the Action Button.**
 

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 extension UTType {
@@ -20,12 +21,12 @@ struct SettingsView: View {
     @State private var importing = false
     @State private var pendingURL: URL?
     @State private var confirmingRestore = false
-    @State private var backupFile: ShareFile?
     @State private var editingCategory: Category?
     @State private var creatingCategory = false
     @State private var deletingCategory: Category?
     @State private var editingBudget = false
     @State private var editingCycle = false
+    @State private var reorderingCategories = false
 
     var body: some View {
         @Bindable var model = model
@@ -88,7 +89,15 @@ struct SettingsView: View {
                             .frame(maxWidth: .infinity)
                     }
                 } header: {
-                    Text("Categories")
+                    HStack {
+                        Text("Categories")
+                        Spacer()
+                        Button(reorderingCategories ? "Done" : "Reorder") {
+                            reorderingCategories.toggle()
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .textCase(nil)
+                    }
                 } footer: {
                     Text("Tap a category to edit, drag to reorder. This order is the chip order on Tap. Shortcuts shows these names in Log Expense. Open Tapbook once after you rename or add one so the picker updates.")
                 }
@@ -101,13 +110,9 @@ struct SettingsView: View {
                     }
                 }
                 Section("Backup") {
-                    NavigationLink("Export CSV", value: SettingsRoute.export)
-                    Button("Back up to a file") { refreshBackup() }
-                    if let backupFile {
-                        ShareLink(item: backupFile.url, preview: SharePreview("Tapbook.tapbook", image: Image(systemName: "archivebox"))) {
-                            Label("Share .tapbook backup", systemImage: "square.and.arrow.up")
-                        }
-                    }
+                    Button("Export CSV") { shareExport() }
+                    NavigationLink("Export a date range", value: SettingsRoute.export)
+                    Button("Back up to a file") { shareBackup() }
                     Button("Restore from a file") { importing = true }
                 }
                 Section("About") {
@@ -140,7 +145,7 @@ struct SettingsView: View {
                 case .guide: SetupGuideView()
                 }
             }
-            .environment(\.editMode, .constant(.active))
+            .environment(\.editMode, .constant(reorderingCategories ? .active : .inactive))
             .sheet(item: $editingCategory) { category in
                 CategoryEditor(category: category).environment(model)
             }
@@ -170,7 +175,6 @@ struct SettingsView: View {
         .preferredColorScheme(.dark)
         .onAppear {
             budgetText = model.settings.monthlyBudget.map(DecimalCoding.encode) ?? ""
-            refreshBackup()
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.tapbookArchive, .json, .data]) { result in
             if case let .success(url) = result {
@@ -306,10 +310,46 @@ struct SettingsView: View {
         model.save(settings: next)
     }
 
-    private func refreshBackup() {
-        if let url = try? model.makeBackup() {
-            backupFile = ShareFile(url: url)
+    private func shareExport() {
+        do {
+            SharePresenter.present(try model.makeCSV(span: .all))
+        } catch {
+            model.show(error)
         }
+    }
+
+    private func shareBackup() {
+        do {
+            SharePresenter.present(try model.makeBackup())
+        } catch {
+            model.show(error)
+        }
+    }
+}
+
+enum SharePresenter {
+    static func present(_ url: URL) {
+        let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        guard let root = topViewController() else { return }
+        if let popover = controller.popoverPresentationController {
+            popover.sourceView = root.view
+            popover.sourceRect = CGRect(x: root.view.bounds.midX, y: root.view.bounds.midY, width: 1, height: 1)
+            popover.permittedArrowDirections = []
+        }
+        root.present(controller, animated: true)
+    }
+
+    private static func topViewController() -> UIViewController? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+        guard let root = scene?.windows.first(where: \.isKeyWindow)?.rootViewController ?? scene?.windows.first?.rootViewController else {
+            return nil
+        }
+        var top = root
+        while let presented = top.presentedViewController, !presented.isBeingDismissed {
+            top = presented
+        }
+        return top
     }
 }
 
@@ -374,11 +414,12 @@ struct ExportView: View {
                 DatePicker("From", selection: $customStart, displayedComponents: .date)
                 DatePicker("To", selection: $customEnd, displayedComponents: .date)
             }
-            if let file {
-                ShareLink(item: file.url, preview: SharePreview("Tapbook.csv", image: Image(systemName: "tablecells"))) {
-                    Label("Share CSV", systemImage: "square.and.arrow.up")
+            Button("Share CSV") {
+                if let file {
+                    SharePresenter.present(file.url)
                 }
             }
+            .disabled(file == nil)
             if let errorText {
                 Text(errorText).foregroundStyle(Theme.accent)
             }
