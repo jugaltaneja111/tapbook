@@ -18,6 +18,8 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @AppStorage("tapbook.appearance") private var appearanceMode = "system"
+    @AppStorage("tapbook.calc") private var calculator = true
+    @AppStorage("tapbook.ring") private var showRing = true
     @State private var budgetText = ""
     @State private var importing = false
     @State private var pendingURL: URL?
@@ -40,6 +42,14 @@ struct SettingsView: View {
                         Text("Dark").tag("dark")
                     }
                     .pickerStyle(.segmented)
+                }
+                Section {
+                    Toggle(isOn: $calculator) { Label("Calculator row", systemImage: "plus.forwardslash.minus") }
+                    Toggle(isOn: $showRing) { Label("Category chart", systemImage: "chart.pie") }
+                } header: {
+                    Text("Tap & Analytics")
+                } footer: {
+                    Text("Touch and hold an entry in History to favourite it or repeat it. Tap the star on Tap to reuse favourites. Changes are saved only when you press Save.")
                 }
                 Section("Currency") {
                     NavigationLink(value: SettingsRoute.currency) {
@@ -118,7 +128,7 @@ struct SettingsView: View {
                         LabeledContent("Wallets", value: "\(model.activeWallets.count)")
                     }
                 }
-                Section("Backup") {
+                Section("Backup & export") {
                     Button("Export CSV") { shareExport() }
                     NavigationLink("Export a date range", value: SettingsRoute.export)
                     Button("Back up to a file") { shareBackup() }

@@ -10,6 +10,7 @@ private struct Drill: Identifiable {
 
 struct AnalyticsView: View {
     @Environment(AppModel.self) private var model
+    @AppStorage("tapbook.ring") private var showRing = true
     @State private var period: AnalyticsPeriod = .month
     @State private var walletID: String?
     @State private var selectedMonth: Int?
@@ -24,6 +25,9 @@ struct AnalyticsView: View {
                 FilterPills(options: AnalyticsPeriod.allCases, selection: period, title: \.title) { period = $0 }
                 walletMenu
                 summaryGrid(snapshot)
+                if period == .month, let left = snapshot.budgetLeft, let budget = snapshot.budget, budget > 0 {
+                    dailyLimit(left, end: snapshot.range.end)
+                }
                 if period == .year {
                     yearChart(snapshot)
                 }
@@ -69,6 +73,21 @@ struct AnalyticsView: View {
     private var walletTitle: String {
         guard let walletID, let wallet = model.wallet(id: walletID) else { return "All wallets" }
         return "\(wallet.emoji) \(wallet.name)"
+    }
+
+    private func dailyLimit(_ left: Decimal, end: Date) -> some View {
+        let calendar = Calendars.expense()
+        let days = max(1, calendar.dateComponents([.day], from: calendar.startOfDay(for: Date()), to: end).day ?? 1)
+        return HStack {
+            Image(systemName: "calendar").foregroundStyle(Theme.accent)
+            VStack(alignment: .leading) {
+                Text(left < 0 ? "Over budget" : "Available per day").font(.headline)
+                Text("\(days) days including today").font(.caption).foregroundStyle(Theme.secondary)
+            }
+            Spacer()
+            Text(money(left < 0 ? -left : left / Decimal(days)))
+                .font(.headline.monospacedDigit()).foregroundStyle(left < 0 ? Theme.destructive : Theme.accent)
+        }.tapbookCard()
     }
 
     private func summaryGrid(_ snapshot: AnalyticsSnapshot) -> some View {
@@ -269,6 +288,20 @@ struct AnalyticsView: View {
                     .font(.subheadline)
                     .foregroundStyle(Theme.secondary)
             } else {
+                if showRing && snapshot.categories.contains(where: { $0.share > 0 }) {
+                    Chart(snapshot.categories.filter { $0.share > 0 }) { row in
+                        SectorMark(angle: .value("Share", row.share), innerRadius: .ratio(0.74), angularInset: 1.5)
+                            .foregroundStyle(Color(hex: model.category(id: row.categoryID)?.colorHex ?? "8E8E93"))
+                    }
+                    .frame(height: 176)
+                    .overlay {
+                        VStack {
+                            Text("Net spent").font(.caption).foregroundStyle(Theme.secondary)
+                            Text(money(snapshot.spent)).font(.headline).lineLimit(1).minimumScaleFactor(0.6)
+                        }.frame(width: 110)
+                    }
+                    .accessibilityHidden(true)
+                }
                 ForEach(snapshot.categories) { row in
                     Button {
                         if let category = model.category(id: row.categoryID) {

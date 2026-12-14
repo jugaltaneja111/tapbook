@@ -2,6 +2,10 @@ import SwiftUI
 
 struct HistoryView: View {
     @Environment(AppModel.self) private var model
+    @AppStorage("tapbook.stars") private var stars = ""
+    @State private var filterID: String?
+    @State private var onlyStars = false
+    private var favourites: Set<String> { Set(stars.split(separator: ",").map(String.init)) }
     @State private var scope: HistoryScope = .month
     @State private var walletID: String?
     @State private var search = ""
@@ -10,7 +14,10 @@ struct HistoryView: View {
 
     var body: some View {
         let _ = model.revision
-        let transactions = model.history(scope: scope, walletID: walletID, search: search)
+        let saved = favourites
+        let transactions = model.history(scope: scope, walletID: walletID, search: search).filter {
+            (filterID == nil || filterID == $0.categoryID) && (!onlyStars || saved.contains($0.id))
+        }
         let groups = HistoryGrouping.groups(transactions, calendar: Calendars.expense())
         List {
             Section {
@@ -32,6 +39,15 @@ struct HistoryView: View {
                     .padding(.vertical, 10)
                     .background(Theme.card, in: Capsule())
                     walletMenu
+                    Menu {
+                        Toggle("Favourites only", isOn: $onlyStars)
+                        Picker("Category", selection: $filterID) {
+                            Text("All categories").tag(nil as String?)
+                            ForEach(model.categories) { Text($0.name).tag(Optional($0.id)) }
+                        }
+                        Button("Reset filters") { filterID = nil; onlyStars = false; walletID = nil; search = "" }
+                    } label: { Image(systemName: filterID != nil || onlyStars ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle").font(.title2) }
+                    .accessibilityLabel("Filter transactions")
                 }
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
@@ -153,6 +169,18 @@ struct HistoryView: View {
         }
         .padding(.vertical, 10)
         .contentShape(Rectangle())
+        .onTapGesture { editing = transaction }
+        .contextMenu {
+            Button("Repeat today", systemImage: "doc.on.doc") {
+                model.repeatDraft = transaction
+                model.tab = .log
+            }.disabled(!model.activeWallets.contains { $0.id == transaction.walletID })
+            Button(favourites.contains(transaction.id) ? "Remove favourite" : "Add favourite", systemImage: "star") {
+                var ids = favourites
+                if !ids.insert(transaction.id).inserted { ids.remove(transaction.id) }
+                stars = ids.sorted().joined(separator: ",")
+            }
+        }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button(role: .destructive) {
                 pendingDelete = transaction

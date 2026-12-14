@@ -8,6 +8,10 @@ private enum LogDay: Hashable {
 
 struct LogView: View {
     @Environment(AppModel.self) private var model
+    @AppStorage("tapbook.stars") private var stars = ""
+    @AppStorage("tapbook.calc") private var calculator = true
+    @State private var subtotal: Decimal?
+    @State private var subtract = false
     @State private var amountText = "0"
     @State private var noteText = ""
     @State private var isCredit = false
@@ -28,6 +32,17 @@ struct LogView: View {
         VStack(spacing: 0) {
             HStack {
                 walletMenu
+                Menu {
+                    let saved = Set(stars.split(separator: ",").map(String.init))
+                    let items: [Transaction] = saved.isEmpty ? [] : model.history(scope: .all, walletID: nil, search: "").filter { saved.contains($0.id) }
+                    if items.isEmpty { Text("Hold an entry in History to favourite it.") }
+                    ForEach(items) { item in
+                        Button((model.category(id: item.categoryID)?.name ?? "Expense") + " · " + MoneyFormat.currency(item.amount, code: model.settings.currencyCode, locale: .current) + " " + item.note) {
+                            useDraft(item)
+                        }.disabled(!model.activeWallets.contains { $0.id == item.walletID })
+                    }
+                } label: { Image(systemName: "star.fill").frame(width: 44, height: 44) }
+                .accessibilityLabel("Favourites")
                 Spacer()
                 SettingsGear()
             }
@@ -62,11 +77,8 @@ struct LogView: View {
                     .accessibilityLabel("Amount \(amountText)")
                     categoryRow
                     dateRow
+                    HStack { noteRow; creditButton }
                     noteRow
-                    HStack {
-                        Spacer()
-                        creditButton
-                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
@@ -74,7 +86,8 @@ struct LogView: View {
             }
             .scrollDismissesKeyboard(.interactively)
             if !noteFocused {
-                Keypad(fractionDigits: digits, keyHeight: 58) { key in
+                if calculator || subtotal != nil { calculationBar }
+                Keypad(fractionDigits: digits, keyHeight: calculator ? 48 : 58) { key in
                     amountText = AmountEntry.apply(key, to: amountText, fractionDigits: digits)
                     keyCount += 1
                 }
@@ -163,16 +176,16 @@ struct LogView: View {
                             noteFocused = true
                         }
                     } label: {
-                        HStack(spacing: 6) {
-                            Text(category.emoji)
+                        VStack(spacing: 4) {
+                            Text(category.emoji).font(.title3)
                             Text(category.name)
                                 .font(.system(size: 15, weight: .semibold))
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
                         .foregroundStyle(Theme.text)
-                        .background(selected ? color.opacity(0.28) : Theme.card, in: Capsule())
-                        .overlay(Capsule().stroke(selected ? color : Color.clear, lineWidth: 1.5))
+                        .background(selected ? color.opacity(0.18) : Theme.card, in: RoundedRectangle(cornerRadius: 16))
+                        .overlay(RoundedRectangle(cornerRadius: 16).stroke(selected ? color : Color.clear, lineWidth: 1.5))
                     }
                     .buttonStyle(.plain)
                 }
@@ -236,7 +249,7 @@ struct LogView: View {
     }
 
     private var saveButton: some View {
-        let enabled = canSave
+        let enabled = canSave && subtotal == nil
         return Button(action: save) {
             Text(isCredit ? "Save Credit" : "Save Expense")
                 .font(.system(size: 17, weight: .semibold))
@@ -277,7 +290,56 @@ struct LogView: View {
         return "Pick date"
     }
 
+    private var total: Decimal {
+        let value = AmountEntry.decimal(from: amountText)
+        return (subtotal ?? 0) + (subtract ? -value : value)
+    }
+
+    private var calculationBar: some View {
+        HStack {
+            Button("Clear") { subtotal = nil; subtract = false; amountText = "0" }
+            Spacer()
+            if let subtotal {
+                Text(NSDecimalNumber(decimal: subtotal).stringValue + (subtract ? " −" : " +"))
+                    .font(.caption.monospacedDigit()).lineLimit(1)
+            }
+            ForEach(["+", "−", "="], id: \.self) { symbol in
+                Button {
+                    let result = total
+                    if symbol == "=" {
+                        amountText = NSDecimalNumber(decimal: result).stringValue
+                        subtotal = nil
+                        subtract = false
+                    } else {
+                        subtotal = result
+                        subtract = symbol == "−"
+                        amountText = "0"
+                    }
+                } label: { Text(symbol).font(.title3.bold()).frame(width: 44, height: 44) }
+                .disabled(total < 0 || total > 999999999999 || (symbol == "=" && subtotal == nil))
+            }
+        }.padding(.horizontal, 20)
+    }
+
+    private func useDraft(_ item: Transaction) {
+        subtotal = nil
+        subtract = false
+        walletID = item.walletID
+        categoryID = item.categoryID
+        amountText = NSDecimalNumber(decimal: item.amount).stringValue
+        noteText = item.note
+        isCredit = item.isCredit
+        logDay = .today
+        notePrompt = false
+        linkHint = nil
+    }
+
     private func prepare() {
+        if let draft = model.repeatDraft {
+            model.repeatDraft = nil
+            useDraft(draft)
+            return
+        }
         if walletID == nil { walletID = model.activeWalletID() ?? model.activeWallets.first?.id }
         if categoryID == nil { categoryID = model.categories.first?.id }
         applySeed()
@@ -294,6 +356,10 @@ struct LogView: View {
 
     private func applySeed() {
         let seed = model.logSeed
+        guard seed.amountText != nil || seed.category != nil || seed.note != nil || seed.wallet != nil || seed.day != nil || seed.isCredit != nil else { return }
+        subtotal = nil
+        subtract = false
+        model.logSeed = LogSeed()
         let digits = MoneyFormat.fractionDigits(for: model.settings.currencyCode)
         if let amount = seed.amountText {
             amountText = AmountEntry.sanitize(amount, fractionDigits: digits)

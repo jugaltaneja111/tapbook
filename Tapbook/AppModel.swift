@@ -27,6 +27,7 @@ final class AppModel {
     var tab: AppTab = .log
     var showingSettings = false
     var banner: BannerState?
+    var repeatDraft: Transaction?
     var logSeed = LogSeed()
     var logSeedID = UUID()
     var loadError: String?
