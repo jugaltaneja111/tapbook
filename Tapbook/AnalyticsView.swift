@@ -20,9 +20,26 @@ struct AnalyticsView: View {
     @State private var drill: Drill?
 
     var body: some View {
+        NavigationStack {
+            spending
+                .navigationTitle("Spending")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar(.hidden, for: .navigationBar)
+                .navigationDestination(isPresented: Binding(
+                    get: { drill != nil },
+                    set: { if !$0 { drill = nil } }
+                )) {
+                    if let drill {
+                        DrillView(drill: drill, walletID: walletID, periodLabel: rangeLabel(drill.range))
+                    }
+                }
+        }
+    }
+
+    private var spending: some View {
         let _ = model.revision
         let snapshot = model.analytics(period: period, walletID: walletID, now: anchor)
-        ScrollView {
+        return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 ScreenHeader(title: "Spending", subtitle: nil)
                 FilterPills(options: AnalyticsPeriod.allCases, selection: period, title: \.title) { choice in
@@ -55,10 +72,6 @@ struct AnalyticsView: View {
             guard let month, let bar = snapshot.bars.first(where: { $0.monthNumber == month }) else { return }
             drill = Drill(id: "\(bar.id)", title: bar.name, range: bar.range, categoryID: nil)
             selectedMonth = nil
-        }
-        .sheet(item: $drill) { item in
-            DrillView(drill: item, walletID: walletID)
-                .environment(model)
         }
     }
 
@@ -398,59 +411,119 @@ struct AnalyticsView: View {
 
 private struct DrillView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    var drill: Drill
-    var walletID: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @AppStorage("mask") private var mask = false
+    @State private var editing: Transaction?
+    @State private var pending: Transaction?
+    let drill: Drill
+    let walletID: String?
+    let periodLabel: String
 
     var body: some View {
-        let transactions = model.transactions(in: drill.range, walletID: walletID, categoryID: drill.categoryID)
-        NavigationStack {
-            List {
-                if transactions.isEmpty {
-                    Text("Nothing in this period.")
-                        .foregroundStyle(Theme.secondary)
-                        .listRowBackground(Theme.card)
+        let _ = model.revision
+        let rows = model.transactions(in: drill.range, walletID: walletID, categoryID: drill.categoryID)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                summary(DisplayMetrics(rows))
+                    .padding(.vertical, 20)
+                if rows.isEmpty {
+                    ContentUnavailableView("No entries in this period", systemImage: "calendar")
                 } else {
-                    ForEach(transactions) { transaction in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                let note = transaction.note.trimmingCharacters(in: .whitespacesAndNewlines)
-                                let category = model.category(id: transaction.categoryID)?.name ?? "Expense"
-                                if drill.categoryID != nil {
-                                    Text(note.isEmpty ? category : note)
-                                        .font(.headline)
-                                } else {
-                                    Text(category)
-                                    if !note.isEmpty {
-                                        Text(note)
-                                            .font(.caption)
-                                            .foregroundStyle(Theme.secondary)
-                                    }
-                                }
-                                Text(transaction.occurredAt.formatted(date: .abbreviated, time: .shortened))
-                                    .font(.caption2)
-                                    .foregroundStyle(Theme.tertiary)
+                    LazyVStack(spacing: 0) {
+                        ForEach(rows) { row in
+                            Button {
+                                if mask { pending = row } else { editing = row }
+                            } label: {
+                                entry(row)
                             }
-                            Spacer()
-                            MoneyText(
-                                amount: transaction.amount,
-                                code: model.settings.currencyCode,
-                                credit: transaction.isCredit
-                            )
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Edit transaction")
+                            Divider()
                         }
-                        .listRowBackground(Theme.card)
                     }
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(Theme.background)
-            .navigationTitle(drill.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }
+            .padding(.horizontal, 22)
+            .padding(.bottom, 24)
+            .frame(maxWidth: 760)
+            .frame(maxWidth: .infinity)
+        }
+        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
+        .navigationTitle(drill.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
+        .alert("Show this amount in the editor?", isPresented: Binding(
+            get: { pending != nil },
+            set: { if !$0 { pending = nil } }
+        ), presenting: pending) { row in
+            Button("Edit") { editing = row }
+            Button("Cancel", role: .cancel) {}
+        }
+        .sheet(item: $editing) { row in
+            EditTransactionView(transaction: row).environment(model)
+        }
+    }
+
+    private func summary(_ metrics: DisplayMetrics) -> some View {
+        let category = drill.categoryID.flatMap { model.category(id: $0) }
+        let color = category.map { Color(hex: $0.colorHex) } ?? Theme.accent
+        let count = metrics.count == 1 ? "1 entry" : "\(metrics.count) entries"
+        return HStack(spacing: 14) {
+            ZStack {
+                Circle().fill(color.opacity(0.16))
+                if let category {
+                    Text(category.emoji).font(.system(size: 30))
+                } else {
+                    Image(systemName: "calendar").font(.title2).foregroundStyle(color)
+                }
+            }
+            .frame(width: 56, height: 56)
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(mask ? "••••" : MoneyFormat.currency(metrics.net, code: model.settings.currencyCode))
+                    .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                    .monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
+                Text(count + " · " + periodLabel)
+                    .font(.subheadline).foregroundStyle(Theme.secondary)
+                if let walletID, let wallet = model.wallet(id: walletID) {
+                    Text("\(wallet.emoji) \(wallet.name)").font(.subheadline).foregroundStyle(Theme.secondary)
                 }
             }
         }
+    }
+
+    private func entry(_ row: Transaction) -> some View {
+        let category = model.category(id: row.categoryID)
+        let note = row.note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = category?.name ?? "Expense"
+        let date = row.occurredAt.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        let time = row.occurredAt.formatted(date: .omitted, time: .shortened)
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return HStack(spacing: 12) {
+            Circle().fill(Color(hex: category?.colorHex ?? "8E8E93"))
+                .frame(width: 9, height: 9)
+                .accessibilityHidden(true)
+            layout {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(note.isEmpty ? name : note)
+                        .font(.headline).foregroundStyle(Theme.text)
+                        .multilineTextAlignment(.leading)
+                    if drill.categoryID == nil && !note.isEmpty {
+                        Text(name).font(.subheadline).foregroundStyle(Theme.secondary)
+                    }
+                    Text(date + " · " + time)
+                        .font(.subheadline).foregroundStyle(Theme.secondary)
+                        .multilineTextAlignment(.leading)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                MoneyText(amount: row.amount, code: model.settings.currencyCode, credit: row.isCredit)
+                    .lineLimit(1).minimumScaleFactor(0.7).layoutPriority(1)
+            }
+        }
+        .padding(.vertical, 14)
+        .contentShape(Rectangle())
     }
 }

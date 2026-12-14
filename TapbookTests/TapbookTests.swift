@@ -38,6 +38,29 @@ final class TapbookTests: XCTestCase {
         }
     }
 
+    func testAnalyticsDetailReflectsEditsAndFilters() throws {
+        let store = try makeStore()
+        let now = date(2025, 3, 5)
+        let month = try XCTUnwrap(HistoryScope.month.range(now: now, startDay: 1, calendar: calendar))
+        func metrics(_ category: String?) -> DisplayMetrics {
+            DisplayMetrics(store.transactions(range: month, walletID: SeedID.cash, categoryID: category, search: nil))
+        }
+        var item = try store.addTransaction(sample(amount: 50, date: now))
+        _ = try store.addTransaction(sample(amount: 10, credit: true, date: now))
+        _ = try store.addTransaction(sample(amount: 120, wallet: SeedID.bank, date: now))
+        XCTAssertEqual(metrics(SeedID.food).net, 40)
+        item.amount = 80
+        item.categoryID = SeedID.transport
+        try store.updateTransaction(item)
+        XCTAssertEqual(metrics(SeedID.food).count, 1)
+        XCTAssertEqual(metrics(SeedID.food).net, -10)
+        XCTAssertEqual(metrics(nil).net, 70)
+        item.occurredAt = date(2025, 4, 3)
+        try store.updateTransaction(item)
+        XCTAssertEqual(metrics(SeedID.transport).count, 0)
+        XCTAssertEqual(metrics(nil).net, -10)
+    }
+
     func testFreshStoreSeedsWalletsCategoriesAndINR() throws {
         let store = try makeStore()
         XCTAssertEqual(store.schemaVersion(), 2)
