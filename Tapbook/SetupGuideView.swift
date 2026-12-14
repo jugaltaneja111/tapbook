@@ -8,14 +8,10 @@ struct SetupGuideView: View {
                     .foregroundStyle(Theme.secondary)
                 guideCard(title: "Back Tap", systemImage: "circle.circle", steps: [
                     "Open Tapbook once after installing so Shortcuts can see Log Expense.",
-                    "Open the Shortcuts app and find Tapbook → Log Expense.",
+                    "In Shortcuts, choose Tapbook → Log Expense. If an older calculator shortcut closes immediately, replace its action with Log Expense.",
                     "On the iPhone, open Settings → Accessibility → Touch → Back Tap.",
                     "Choose Double Tap or Triple Tap, then choose Log Expense.",
                     "Leave Amount, Category and Note empty. Tapbook asks in that order, then saves silently. Other requires a note. Cancel stops the save."
-                ])
-                guideCard(title: "Log Calculated Expense", systemImage: "plus.forwardslash.minus", steps: [
-                    "In Shortcuts, choose Tapbook → Log Calculated Expense. Leave all fields empty for the number keypad.",
-                    "Enter an amount. Choose Add or Subtract to adjust the total, then Continue to category. Enter your note as usual."
                 ])
                 guideCard(title: "Siri", systemImage: "waveform", steps: [
                     "Say “Log expense in Tapbook” or “Add expense in Tapbook”.",

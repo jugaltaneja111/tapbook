@@ -106,7 +106,6 @@ struct LogExpenseIntent: AppIntent {
     var date: Date?
 
     func perform() async throws -> some IntentResult {
-        let store = try StoreHub.openShared()
         // Ask here, in this order. Shortcuts asks an "Ask Each Time" field before perform,
         // so those fields must stay empty in the shortcut or the note can appear first.
         let resolvedAmount: Double
@@ -132,6 +131,7 @@ struct LogExpenseIntent: AppIntent {
             noteText = supplied
         }
         try Task.checkCancellation()
+        let store = try StoreHub.openShared()
         try ExpenseLogger.commit(
             amount: resolvedAmount,
             categoryID: resolvedCategory.id,
@@ -145,53 +145,28 @@ struct LogExpenseIntent: AppIntent {
     }
 }
 
-enum ExpenseOperation: String, AppEnum {
-    case proceed, add, subtract
-    static var typeDisplayRepresentation = TypeDisplayRepresentation(name: "Next step")
-    static var caseDisplayRepresentations: [ExpenseOperation: DisplayRepresentation] = [
-        .proceed: "Continue to category",
-        .add: "+ Add",
-        .subtract: "− Subtract"
-    ]
-}
-
+// Keep the identifier for existing user-created shortcuts only.
 struct CalculatedExpenseIntent: AppIntent {
-    static var title: LocalizedStringResource = "Log Calculated Expense"
-    static var description = IntentDescription("Enter an amount or add and subtract amounts before logging.")
+    static var title: LocalizedStringResource = "Log Expense (Legacy)"
+    static var description = IntentDescription("Keeps previously saved calculator shortcuts working with numeric entry. Use Log Expense for new shortcuts.")
     static var openAppWhenRun: Bool = false
     static var isDiscoverable: Bool = true
     static var authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
     static var parameterSummary: some ParameterSummary {
-        Summary("Calculate expense for \(\.$category) · \(\.$note)") {
+        Summary("Log \(\.$firstAmount) for \(\.$category) · \(\.$note)") {
             \.$expression
             \.$wallet
             \.$date
         }
     }
 
-    @Parameter(title: "Amount")
+    @Parameter(title: "Amount", description: "How much you spent.")
     var firstAmount: Double?
 
-    @Parameter(title: "Next step")
-    var operation: ExpenseOperation?
-
-    @Parameter(title: "Next amount")
-    var operand: Double?
-
-    @Parameter(title: "Preset calculation", description: "Leave empty for the numeric keypad.")
+    // Preserve explicit presets saved by 2.1 without prompting for text.
+    @Parameter(title: "Preset calculation")
     var expression: String?
-
-    private func checkedAmount(_ value: Double, digits: Int) throws -> Decimal {
-        guard value.isFinite, value > 0, value < 1_000_000_000_000 else {
-            throw StoreError.invalid("Enter a positive amount below one trillion.")
-        }
-        let amount = MoneyMath.decimal(from: value, scale: digits)
-        guard NSDecimalNumber(decimal: amount).doubleValue == value else {
-            throw StoreError.invalid("Too many decimal places for this currency.")
-        }
-        return amount
-    }
 
     @Parameter(title: "Category")
     var category: CategoryEntity?
@@ -206,29 +181,16 @@ struct CalculatedExpenseIntent: AppIntent {
     var date: Date?
 
     func perform() async throws -> some IntentResult {
-        let store = try StoreHub.openShared()
-        let currency = store.settings().currencyCode
-        let digits = MoneyFormat.fractionDigits(for: currency)
+        // Ask here, in this order. Shortcuts asks an "Ask Each Time" field before perform,
+        // so those fields must stay empty in the shortcut or the note can appear first.
         let resolvedAmount: Double
         if let expression, !expression.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            resolvedAmount = try ShortcutCalculation.amount(expression, digits: digits)
+            let code = try StoreHub.openShared().settings().currencyCode
+            resolvedAmount = try ShortcutCalculation.amount(expression, digits: MoneyFormat.fractionDigits(for: code))
+        } else if let firstAmount, firstAmount > 0 {
+            resolvedAmount = firstAmount
         } else {
-            let first = try await $firstAmount.requestValue(IntentDialog("How much did you spend?"))
-            var total = try checkedAmount(first, digits: digits)
-            while true {
-                try Task.checkCancellation()
-                let formatted = MoneyFormat.currency(total, code: currency, locale: .current)
-                let choice = try await $operation.requestValue(IntentDialog(stringLiteral: "Total: " + formatted))
-                if choice == .proceed { break }
-                let question: IntentDialog = choice == .add ? "How much would you like to add?" : "How much would you like to subtract?"
-                let next = try await $operand.requestValue(question)
-                let value = try checkedAmount(next, digits: digits)
-                total += choice == .add ? value : -value
-                guard total > 0, total < 1_000_000_000_000 else {
-                    throw StoreError.invalid("The total must stay positive and below one trillion.")
-                }
-            }
-            resolvedAmount = try ShortcutCalculation.amount(NSDecimalNumber(decimal: total).stringValue, digits: digits)
+            resolvedAmount = try await $firstAmount.requestValue(IntentDialog("How much did you spend?"))
         }
         let resolvedCategory: CategoryEntity
         if let category {
@@ -247,6 +209,7 @@ struct CalculatedExpenseIntent: AppIntent {
             noteText = supplied
         }
         try Task.checkCancellation()
+        let store = try StoreHub.openShared()
         try ExpenseLogger.commit(
             amount: resolvedAmount,
             categoryID: resolvedCategory.id,
@@ -271,12 +234,6 @@ struct TapbookShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Log Expense",
             systemImageName: "plus.circle.fill"
-        )
-        AppShortcut(
-            intent: CalculatedExpenseIntent(),
-            phrases: ["Log calculated expense in \(.applicationName)"],
-            shortTitle: "Log Calculated Expense",
-            systemImageName: "plus.forwardslash.minus"
         )
     }
 }
