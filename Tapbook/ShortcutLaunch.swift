@@ -1,3 +1,4 @@
+import UIKit
 import SwiftUI
 
 struct QuickLaunchSection: View {
@@ -8,37 +9,20 @@ struct QuickLaunchSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 14) {
-                Text(model.settings.shortcutInstalled ? "Log Expense is ready" : "Log without opening Tapbook")
-                    .font(.system(size: 20, weight: .bold))
-                Text("Open Shortcuts, find Tapbook, then Log Expense. Assign that action to Back Tap or the Action Button. Tapbook saves in the background.")
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button {
-                    guide = .backTap
-                } label: {
-                    Text("Back Tap steps")
-                        .font(.system(size: 17, weight: .semibold))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 50)
-                        .foregroundStyle(Theme.onAccent)
-                        .background(Theme.accent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                if !model.settings.shortcutInstalled {
-                    Button("I've added it") {
-                        model.markShortcutInstalled()
+                HStack(spacing: 12) {
+                    TapBookMark()
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("TapBook").font(.title3.bold())
+                        Text("Log an expense from anywhere").font(.subheadline).foregroundStyle(.secondary)
                     }
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Theme.pace)
+                }
+                ShortcutInstallButton()
+                Text("Confirm Add Shortcut in Shortcuts. If your existing shortcut works, you can keep using it.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Button("Manual setup and fallback link") { showingSteps = true }
+                    .buttonStyle(.plain)
+                    .font(.footnote.weight(.medium))
                     .frame(maxWidth: .infinity)
-                }
-                Button("Use a link instead") {
-                    showingSteps = true
-                }
-                .font(.footnote)
-                .foregroundStyle(Theme.tertiary)
-                .frame(maxWidth: .infinity)
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -47,7 +31,7 @@ struct QuickLaunchSection: View {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .stroke(Theme.pace.opacity(0.85), lineWidth: 1.5)
             )
-            setupRows
+            setupRows.buttonStyle(.plain)
         }
         .sheet(isPresented: $showingSteps) {
             ShortcutRecipeSheet(categories: model.categories.map(\.name))
@@ -62,6 +46,7 @@ struct QuickLaunchSection: View {
     private var setupRows: some View {
         VStack(spacing: 8) {
             Button { guide = .backTap } label: { setupRow("Back Tap", systemImage: "hand.tap") }
+            Button { guide = .actionButton } label: { setupRow("Action Button", systemImage: "button.programmable") }
             Button { guide = .lockScreen } label: { setupRow("Lock Screen", systemImage: "lock") }
             Button { guide = .siri } label: { setupRow("Siri", systemImage: "waveform") }
         }
@@ -102,7 +87,7 @@ struct ShortcutRecipeSheet: View {
                     step(1, "Open the Shortcuts app.")
                     step(2, "Find Tapbook, then tap Log Expense.")
                     step(3, "Leave Amount, Category, and Note empty. Do not set Note to Ask Each Time. Tapbook asks for the amount, then the category, then the note.")
-                    step(4, "Other still needs a note. The wallet and date are optional and default to your default wallet and now.")
+                    step(4, "Leave Wallet empty to follow your wallet preference. Other requires a note.")
                     step(5, "Assign Log Expense to Back Tap or the Action Button. Shortcuts runs it in the background.")
                 }
                 Section("Your categories") {
@@ -153,10 +138,11 @@ struct ShortcutRecipeSheet: View {
 }
 
 enum LaunchGuide: String, Identifiable, Hashable {
-    case backTap, lockScreen, siri
+    case backTap, actionButton, lockScreen, siri
     var id: String { rawValue }
     var title: String {
         switch self {
+        case .actionButton: return "Action Button"
         case .backTap: return "Back Tap"
         case .lockScreen: return "Lock Screen"
         case .siri: return "Siri"
@@ -166,22 +152,26 @@ enum LaunchGuide: String, Identifiable, Hashable {
         switch self {
         case .backTap:
             return [
-                "Open Tapbook once so Shortcuts can see Log Expense.",
-                "Open the Shortcuts app and find Tapbook → Log Expense.",
-                "On the iPhone: Settings → Accessibility → Touch → Back Tap.",
-                "Choose Double Tap or Triple Tap.",
-                "Under Shortcuts, choose Log Expense. The next tap asks how much and the category, then saves without opening Tapbook."
+                "Add the TapBook shortcut or use your existing one.",
+                "Go to Settings → Accessibility → Touch → Back Tap.",
+                "Choose Double Tap or Triple Tap, then select your shortcut by name."
+            ]
+        case .actionButton:
+            return [
+                "On a supported iPhone, open Settings → Action Button.",
+                "Swipe to Shortcut, tap Choose a Shortcut and select TapBook or your existing shortcut.",
+                "Press and hold the Action Button to log an expense."
             ]
         case .lockScreen:
             return [
                 "Touch and hold the Lock Screen, then tap Customize.",
                 "Add a Shortcuts widget.",
-                "Choose Tapbook’s Log Expense.",
+                "Choose TapBook or your existing shortcut.",
                 "Tapping it asks for the amount and category and saves in the background."
             ]
         case .siri:
             return [
-                "Say “Log expense in Tapbook”.",
+                "Say “Siri, TapBook” or use the name you chose.",
                 "Siri asks how much, then shows your categories, then an optional note.",
                 "Tapbook saves without coming to the front."
             ]
@@ -210,5 +200,48 @@ struct LaunchGuideView: View {
         .background(Theme.background)
         .navigationTitle(guide.title)
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct TapBookMark: View {
+    var body: some View {
+        let icons = Bundle.main.infoDictionary?["CFBundleIcons"] as? [String: Any]
+        let primary = icons?["CFBundlePrimaryIcon"] as? [String: Any]
+        let names = primary?["CFBundleIconFiles"] as? [String]
+        Group {
+            if let name = names?.last, let image = UIImage(named: name) {
+                Image(uiImage: image).resizable()
+            } else {
+                Image(systemName: "circle.circle.fill").font(.largeTitle).foregroundStyle(Theme.accent)
+            }
+        }
+        .frame(width: 48, height: 48)
+        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .accessibilityHidden(true)
+    }
+}
+
+struct ShortcutInstallButton: View {
+    static let link = URL(string: "https://www.icloud.com/shortcuts/9a2318b3a313404a932a2882ace0db6a")!
+    @Environment(\.openURL) private var openURL
+    @State private var failed = false
+
+    var body: some View {
+        Button {
+            openURL(Self.link) { accepted in failed = !accepted }
+        } label: {
+            Label("Add to Shortcuts", systemImage: "plus.circle.fill")
+                .font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .foregroundStyle(Theme.onAccent)
+                .background(Theme.accent, in: RoundedRectangle(cornerRadius: 15))
+        }
+        .buttonStyle(.plain)
+        .alert("Couldn’t open Shortcuts", isPresented: $failed) {
+            Button("Copy link") { UIPasteboard.general.url = Self.link }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Open the copied link in Safari or use manual setup in Settings → Quick launch.")
+        }
     }
 }

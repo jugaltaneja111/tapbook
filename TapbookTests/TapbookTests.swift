@@ -61,6 +61,70 @@ final class TapbookTests: XCTestCase {
         XCTAssertEqual(metrics(nil).net, -10)
     }
 
+    func testTapUsagePrefersRecentExpensesAndIgnoresCredits() throws {
+        let store = try makeStore()
+        let a = try store.addTransaction(sample(amount: 4, date: date(2025, 3, 1)))
+        let b = try store.addTransaction(sample(amount: 8, wallet: SeedID.bank, date: date(2025, 3, 2)))
+        let c = try store.addTransaction(sample(amount: 1, category: SeedID.transport, date: date(2025, 3, 3)))
+        let d = try store.addTransaction(sample(amount: 1, credit: true, date: date(2025, 3, 4)))
+        let usage = TapUsage([d,c,b,a])
+        XCTAssertEqual(usage.recent, [SeedID.transport, SeedID.food])
+        XCTAssertEqual(usage.frequent, [SeedID.food, SeedID.transport])
+        XCTAssertEqual(usage.wallet[SeedID.food], SeedID.bank)
+        XCTAssertTrue(TapUsage([d]).wallet.isEmpty)
+    }
+
+    func testTemplateRoundTrip() throws {
+        let item = TapTemplate(title: "Lunch", categoryID: SeedID.food, walletID: SeedID.cash,
+                               amount: 12.75, code: "INR", credit: false, note: "🌯")
+        let copy = try JSONDecoder().decode(TapTemplate.self, from: JSONEncoder().encode(item))
+        XCTAssertEqual(copy.id, item.id)
+        XCTAssertEqual(copy.amount, item.amount)
+        XCTAssertEqual(copy.note, item.note)
+        XCTAssertEqual(copy.walletID, item.walletID)
+        XCTAssertEqual(copy.code, item.code)
+    }
+
+    func testCustomRangeIncludesBothDatesAndLeapDay() {
+        let range = SpendingInsights.interval(date(2024, 3, 1), date(2024, 2, 28), calendar: calendar)
+        XCTAssertEqual(range.dayCount(calendar: calendar), 3)
+        XCTAssertTrue(range.contains(date(2024, 2, 28, 0)))
+        XCTAssertTrue(range.contains(date(2024, 3, 1, 23)))
+        XCTAssertFalse(range.contains(date(2024, 3, 2, 0)))
+        let single = SpendingInsights.interval(date(2024, 2, 29), date(2024, 2, 29), calendar: calendar)
+        XCTAssertEqual(single.dayCount(calendar: calendar), 1)
+    }
+
+    func testPeakDayAndLargestExpenseTreatCreditsSeparately() throws {
+        let store = try makeStore()
+        let a = try store.addTransaction(sample(amount: 70, date: date(2025, 3, 1)))
+        let b = try store.addTransaction(sample(amount: 50, date: date(2025, 3, 2)))
+        let c = try store.addTransaction(sample(amount: 40, date: date(2025, 3, 2)))
+        let refund = try store.addTransaction(sample(amount: 100, credit: true, date: date(2025, 3, 1)))
+        let insights = SpendingInsights([a,b,c,refund], calendar: calendar)
+        XCTAssertEqual(insights.highest, date(2025, 3, 2, 0))
+        XCTAssertEqual(insights.days[date(2025, 3, 1, 0)], -30)
+        XCTAssertEqual(insights.largest?.id, a.id)
+        XCTAssertNil(SpendingInsights([refund], calendar: calendar).highest)
+        XCTAssertNil(SpendingInsights([], calendar: calendar).largest)
+    }
+
+    func testTrendCrossesYearWithoutGaps() {
+        let range = BudgetCycle.range(containing: date(2025, 2, 2), startDay: 28, calendar: calendar)
+        let cycles = SpendingInsights.cycles(endingIn: range, startDay: 28, calendar: calendar)
+        XCTAssertEqual(cycles.count, 6)
+        XCTAssertEqual(cycles.first?.start, date(2024, 8, 28, 0))
+        XCTAssertEqual(cycles.last, range)
+        for index in 1..<cycles.count { XCTAssertEqual(cycles[index-1].end, cycles[index].start) }
+    }
+
+    func testCategoryBudgetScopesAreIndependent() {
+        let key = SpendingInsights.budgetKey(code: "INR", wallet: nil, category: "food")
+        XCTAssertNotEqual(key, SpendingInsights.budgetKey(code: "INR", wallet: "cash", category: "food"))
+        XCTAssertNotEqual(key, SpendingInsights.budgetKey(code: "USD", wallet: nil, category: "food"))
+        XCTAssertNotEqual(key, SpendingInsights.budgetKey(code: "INR", wallet: nil, category: "fuel"))
+    }
+
     func testFreshStoreSeedsWalletsCategoriesAndINR() throws {
         let store = try makeStore()
         XCTAssertEqual(store.schemaVersion(), 2)

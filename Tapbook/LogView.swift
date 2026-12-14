@@ -10,6 +10,16 @@ struct LogView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("tapbook.stars") private var stars = ""
     @AppStorage("tapbook.calc") private var calculator = false
+    @AppStorage("tap.order") private var order = "manual"
+    @AppStorage("tap.recall") private var recall = false
+    @AppStorage("tap.welcomeSeen") private var welcomeSeen = false
+    @State private var welcome = false
+    @State private var usage = TapUsage()
+    @State private var explicitWallet = false
+    @State private var templates: [TapTemplate] = []
+    @State private var naming = false
+    @State private var templateName = ""
+    @State private var templateError: String?
     @State private var subtotal: Decimal?
     @State private var subtract = false
     @AppStorage("haptics") private var haptics = true
@@ -35,8 +45,8 @@ struct LogView: View {
             HStack {
                 walletMenu
                 Button { model.favouritePicker = true } label: {
-                    Image(systemName: stars.isEmpty ? "star" : "star.fill").frame(width: 44, height: 44)
-                }.accessibilityLabel("Favourites")
+                    Image(systemName: stars.isEmpty && templates.isEmpty ? "star" : "star.fill").frame(width: 44, height: 44)
+                }.accessibilityLabel("Favourites and templates")
                 Spacer()
                 Button { calculator.toggle() } label: {
                     Image(systemName: calculator ? "plus.forwardslash.minus" : "number")
@@ -124,9 +134,31 @@ struct LogView: View {
                 Button("Done") { noteFocused = false }
             }
         }
-        .onAppear(perform: prepare)
+        .onAppear {
+            prepare()
+            refreshUsage()
+            loadTemplates()
+        }
+        .onChange(of: order) { refreshUsage() }
+        .onChange(of: recall) { refreshUsage() }
+        .sheet(isPresented: $welcome) {
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        TapBookMark()
+                        Text("Welcome to TapBook").font(.largeTitle.bold())
+                        Label("Enter an amount, choose a category and tap Save.", systemImage: "circle.circle.fill")
+                        Label("Use the star to save a regular expense as a template.", systemImage: "star")
+                        Label("Log from Back Tap or Siri with a shortcut.", systemImage: "hand.tap")
+                        ShortcutInstallButton()
+                        Text("You can set this up later in Settings → Quick launch.").font(.footnote).foregroundStyle(.secondary)
+                    }.padding(24)
+                }
+                .toolbar { Button("Continue") { welcome = false } }
+            }.presentationDetents([.large])
+        }
         .onChange(of: model.logSeedID) { _, _ in applySeed() }
-        .onChange(of: model.revision) { _, _ in keepSelection() }
+        .onChange(of: model.revision) { _, _ in keepSelection(); refreshUsage() }
         .sheet(isPresented: $pickingDate) {
             NavigationStack {
                 DatePicker("Date", selection: $customDate, displayedComponents: .date)
@@ -151,6 +183,7 @@ struct LogView: View {
         Menu {
             ForEach(model.activeWallets) { wallet in
                 Button("\(wallet.emoji)  \(wallet.name)") {
+                    explicitWallet = true
                     walletID = wallet.id
                     model.selectWallet(wallet.id)
                 }
@@ -184,11 +217,12 @@ struct LogView: View {
     private var categoryRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(model.categories) { category in
+                ForEach(orderedCategories) { category in
                     let selected = category.id == categoryID
                     let color = Color(hex: category.colorHex)
                     Button {
                         categoryID = category.id
+                        suggestWallet(for: category.id)
                         if category.name.compare("Other", options: .caseInsensitive) == .orderedSame && noteText.isEmpty {
                             noteFocused = true
                         }
@@ -314,14 +348,121 @@ struct LogView: View {
         return (subtotal ?? 0) + (subtract ? -value : value)
     }
 
+    private func refreshUsage() {
+        guard !welcomeSeen || order != "manual" || recall else { return }
+        let rows = model.history(scope: .all, walletID: nil, search: "")
+        usage = TapUsage(rows)
+        if !welcomeSeen {
+            welcomeSeen = true
+            welcome = rows.isEmpty && amountText == "0" && noteText.isEmpty && !model.favouritePicker && model.loadError == nil
+        }
+    }
+
+    private var orderedCategories: [Category] {
+        guard order != "manual" else { return model.categories }
+        let ids = order == "recent" ? usage.recent : usage.frequent
+        let used = Set(ids)
+        return ids.compactMap { model.category(id: $0) } + model.categories.filter { !used.contains($0.id) }
+    }
+
+    private func suggestWallet(for id: String) {
+        guard recall, !explicitWallet else { return }
+        if let previous = usage.wallet[id], model.activeWallets.contains(where: { $0.id == previous }) {
+            walletID = previous
+        } else {
+            walletID = model.activeWalletID() ?? model.activeWallets.first?.id
+        }
+    }
+
+    private func templateFile() throws -> URL {
+        try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                    appropriateFor: nil, create: true).appendingPathComponent("TapTemplates.json")
+    }
+
+    private func readTemplates() throws -> [TapTemplate] {
+        let url = try templateFile()
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        return try JSONDecoder().decode([TapTemplate].self, from: Data(contentsOf: url))
+    }
+
+    private func loadTemplates() {
+        do { templates = try readTemplates() }
+        catch { templateError = error.localizedDescription }
+    }
+
+    private func changeTemplates(_ change: (inout [TapTemplate]) -> Void) {
+        do {
+            var updated = try readTemplates()
+            change(&updated)
+            try JSONEncoder().encode(updated).write(to: templateFile(), options: [.atomic, .completeFileProtection])
+            templates = updated
+        } catch { templateError = error.localizedDescription }
+    }
+
+    private func createTemplate() {
+        guard let categoryID, let walletID, total > 0 else { return }
+        let title = templateName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let item = TapTemplate(title: title.isEmpty ? selectedCategory?.name ?? "Expense" : title,
+                               categoryID: categoryID, walletID: walletID, amount: total,
+                               code: model.settings.currencyCode, credit: isCredit, note: noteText)
+        changeTemplates { $0.insert(item, at: 0) }
+    }
+
+    private var templateSection: some View {
+        Section {
+            Button {
+                templateName = noteText.isEmpty ? selectedCategory?.name ?? "" : noteText
+                naming = true
+            } label: { Label("Save current entry as template", systemImage: "plus.circle") }
+            .disabled(!canSave || subtotal != nil)
+            ForEach(templates) { item in
+                let available = model.category(id: item.categoryID) != nil &&
+                    model.activeWallets.contains { $0.id == item.walletID } && item.code == model.settings.currencyCode
+                Button {
+                    explicitWallet = true
+                    walletID = item.walletID
+                    categoryID = item.categoryID
+                    subtotal = nil
+                    subtract = false
+                    amountText = NSDecimalNumber(decimal: item.amount).stringValue
+                    noteText = item.note
+                    isCredit = item.credit
+                    logDay = .today
+                    notePrompt = false
+                    linkHint = nil
+                    model.favouritePicker = false
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(item.title).font(.headline)
+                            Text(available ? (model.wallet(id: item.walletID)?.name ?? "") : "Check wallet, category or currency")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        MoneyText(amount: item.amount, code: item.code, credit: item.credit)
+                    }
+                }
+                .disabled(!available)
+                .swipeActions {
+                    Button("Remove", role: .destructive) {
+                        changeTemplates { items in items.removeAll { $0.id == item.id } }
+                    }
+                }
+            }
+        } header: { Text("Templates") }
+        footer: { Text("Enter an amount on Tap first and finish any calculation. Selecting a template fills today’s entry for review. Templates stay on this device and are excluded from TapBook exports.") }
+    }
+
     private var favouritesSheet: some View {
         let ids = stars.split(separator: ",").map(String.init)
         let items = ids.compactMap { model.savedEntry($0) }
         return NavigationStack {
             List {
-                if items.isEmpty {
+                templateSection
+                if items.isEmpty && templates.isEmpty {
                     ContentUnavailableView("No favourites yet", systemImage: "star", description: Text("Hold an entry in History and choose Add favourite."))
                 }
+                Section("Favourites") {
                 ForEach(items) { item in
                     Button {
                         useDraft(item)
@@ -342,8 +483,20 @@ struct LogView: View {
                         Button("Remove", role: .destructive) { stars = ids.filter { $0 != item.id }.joined(separator: ",") }
                     }
                 }
+                }
             }
-            .navigationTitle("Favourites")
+            .navigationTitle("Favourites & templates")
+            .navigationBarTitleDisplayMode(.inline)
+            .alert("Save template", isPresented: $naming) {
+                TextField("Template name", text: $templateName)
+                Button("Cancel", role: .cancel) {}
+                Button("Save") { createTemplate() }
+            } message: {
+                Text("Stores this amount, wallet, category and note on this device. No expense will be logged.")
+            }
+            .alert("Templates", isPresented: Binding(get: { templateError != nil }, set: { if !$0 { templateError = nil } })) {
+                Button("OK") {}
+            } message: { Text(templateError ?? "") }
             .toolbar { Button("Done") { model.favouritePicker = false } }
         }
         .presentationDetents([.medium, .large])
@@ -378,6 +531,7 @@ struct LogView: View {
     private func useDraft(_ item: Transaction) {
         subtotal = nil
         subtract = false
+        explicitWallet = true
         walletID = item.walletID
         categoryID = item.categoryID
         amountText = NSDecimalNumber(decimal: item.amount).stringValue
@@ -427,6 +581,7 @@ struct LogView: View {
         }
         if let wanted = seed.wallet?.trimmingCharacters(in: .whitespacesAndNewlines), !wanted.isEmpty {
             if let match = model.activeWallets.first(where: { $0.id == wanted || $0.name.compare(wanted, options: .caseInsensitive) == .orderedSame }) {
+                explicitWallet = true
                 walletID = match.id
             }
         }
@@ -473,6 +628,7 @@ struct LogView: View {
         )
         do {
             try model.add(draft)
+            explicitWallet = false
             amountText = "0"
             noteText = ""
             isCredit = false

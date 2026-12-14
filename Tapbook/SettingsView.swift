@@ -20,6 +20,8 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @AppStorage("tapbook.appearance") private var appearanceMode = "system"
+    @AppStorage("tap.order") private var order = "manual"
+    @AppStorage("tap.recall") private var recall = false
     @AppStorage("historyWalletLabels") private var walletLabels = true
     @AppStorage("tapbook.calc") private var calculator = false
     @AppStorage("tapbook.ring") private var showRing = false
@@ -117,6 +119,10 @@ struct SettingsView: View {
                     Text("Tap a category to change its emoji, name or colour.")
                 }
                 .listRowBackground(Theme.card)
+                Section("Quick launch") {
+                    QuickLaunchSection()
+                }
+                .listRowBackground(Theme.card)
                 Section("Wallets") {
                     NavigationLink(value: SettingsRoute.wallets) {
                         LabeledContent("Wallets", value: "\(model.activeWallets.count)")
@@ -134,10 +140,18 @@ struct SettingsView: View {
                 .listRowBackground(Theme.card)
                 Section {
                     Toggle(isOn: $walletLabels) { Label("Wallet labels in History", systemImage: "wallet.pass") }
+                    Picker("Category order on Tap", selection: $order) {
+                        Text("Manual").tag("manual")
+                        Text("Recent").tag("recent")
+                        Text("Frequent").tag("frequent")
+                    }
+                    Toggle("Remember wallet by category", isOn: $recall)
                     Toggle(isOn: $calculator) { Label("Calculator row", systemImage: "plus.forwardslash.minus") }
                     Toggle(isOn: $showRing) { Label("Category chart", systemImage: "chart.pie") }
                 } header: {
                     Text("Display & entry")
+                } footer: {
+                    Text("On Tap, Recent and Frequent use expense history. A wallet you choose manually takes priority for that entry. Shortcut prompts stay the same.")
                 }
                 .listRowBackground(Theme.card)
                 Section {
@@ -148,10 +162,6 @@ struct SettingsView: View {
                     } label: {
                         Text("Shortcuts, accent & privacy")
                     }
-                }
-                .listRowBackground(Theme.card)
-                Section("Quick launch") {
-                    QuickLaunchSection()
                 }
                 .listRowBackground(Theme.card)
                 Section("Backup & export") {

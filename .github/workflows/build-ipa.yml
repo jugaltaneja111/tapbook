@@ -41,21 +41,25 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cat > release-notes.md << 'EOF'
-          # TapBook 2.0.1
+          # TapBook 2.2
 
           Unsigned iPhone and iPad app. Sideloadly, Feather, ESign, or Flarestore signs it with your Apple ID.
 
           Download **Tapbook.ipa** from the assets below. Install steps are in the [README](https://github.com/jugaltaneja111/tapbook/blob/main/README.md).
 
-          Open a category or month in Spending to see the total, transaction count and date range. Tap a transaction to edit it. Hidden amounts stay masked until you confirm editing.
+          Explore spending across six budget cycles, compare categories, set monthly category limits and inspect daily spending with a calendar. Choose custom dates and review peak days and individual expenses.
+
+          Settings → Quick launch → Add to Shortcuts opens the shared TapBook shortcut. Review the actions before adding. Existing shortcuts can stay in place.
+
+          Category limits and entry templates are local to this device and excluded from TapBook backups.
 
           To show net spending on the Today widget, select Settings → Shortcuts, accent & privacy → Widget amounts → Today only.
           EOF
-          if gh release view v2.0.1 >/dev/null 2>&1; then
-            echo "Keeping the existing v2.0.1 release."
+          if gh release view v2.2 >/dev/null 2>&1; then
+            echo "Keeping the existing v2.2 release."
             exit 0
           fi
-          gh release create v2.0.1 Tapbook.ipa build/LogExpense.shortcut \
+          gh release create v2.2 Tapbook.ipa \
             --target "${GITHUB_SHA}" \
-            --title "TapBook 2.0.1" \
+            --title "TapBook 2.2" \
             --notes-file release-notes.md
