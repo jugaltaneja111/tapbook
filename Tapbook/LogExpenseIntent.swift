@@ -84,20 +84,19 @@ struct LogExpenseIntent: AppIntent {
     static var authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
     static var parameterSummary: some ParameterSummary {
-        Summary("Log \(\.$amount) for \(\.$category)") {
-            \.$note
+        Summary("Log \(\.$amount) for \(\.$category) · \(\.$note)") {
             \.$wallet
             \.$date
         }
     }
 
-    @Parameter(title: "Amount", description: "How much you spent.", requestValueDialog: IntentDialog("How much?"))
+    @Parameter(title: "Amount", description: "How much you spent.")
     var amount: Double?
 
-    @Parameter(title: "Category", requestValueDialog: IntentDialog("Category"))
+    @Parameter(title: "Category")
     var category: CategoryEntity?
 
-    @Parameter(title: "Note", requestValueDialog: IntentDialog("Note (optional)"))
+    @Parameter(title: "Note")
     var note: String?
 
     @Parameter(title: "Wallet", description: "Uses your default wallet when this is left empty.")
@@ -108,6 +107,8 @@ struct LogExpenseIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         let store = try StoreHub.openShared()
+        // Ask here, in this order. Shortcuts asks an "Ask Each Time" field before perform,
+        // so those fields must stay empty in the shortcut or the note can appear first.
         let resolvedAmount: Double
         if let amount, amount > 0 {
             resolvedAmount = amount
@@ -120,11 +121,9 @@ struct LogExpenseIntent: AppIntent {
         } else {
             resolvedCategory = try await $category.requestValue(IntentDialog("Category"))
         }
-        var noteText = note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let needsNote = resolvedCategory.name.compare("Other", options: .caseInsensitive) == .orderedSame
-        if needsNote && noteText.isEmpty {
-            noteText = try await $note.requestValue(IntentDialog("Note (optional)"))
-            noteText = noteText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let noteText = await resolveNote(for: resolvedCategory.name)
+        if resolvedCategory.name.compare("Other", options: .caseInsensitive) == .orderedSame && noteText.isEmpty {
+            return .result(dialog: IntentDialog("Add a note for Other"))
         }
         let message = try ExpenseLogger.commit(
             amount: resolvedAmount,
@@ -136,6 +135,31 @@ struct LogExpenseIntent: AppIntent {
         )
         WidgetCenter.shared.reloadAllTimelines()
         return .result(dialog: IntentDialog(stringLiteral: message))
+    }
+
+    /// Shortcuts does not ask for an optional parameter that was left empty. Ask after the category.
+    private func resolveNote(for categoryName: String) async -> String {
+        var text = note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if note == nil || text.isEmpty {
+            text = await promptNote("Note (optional)") ?? ""
+        }
+        let needsNote = categoryName.compare("Other", options: .caseInsensitive) == .orderedSame
+        var attempts = 0
+        while needsNote && text.isEmpty && attempts < 4 {
+            attempts += 1
+            guard let answer = await promptNote("Add a note for Other") else { return "" }
+            text = answer
+        }
+        return text
+    }
+
+    private func promptNote(_ prompt: String) async -> String? {
+        do {
+            let value = try await $note.requestValue(IntentDialog(stringLiteral: prompt))
+            return value.trimmingCharacters(in: .whitespacesAndNewlines)
+        } catch {
+            return nil
+        }
     }
 }
 

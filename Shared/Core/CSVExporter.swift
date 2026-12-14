@@ -1,5 +1,19 @@
 import Foundation
 
+enum ExportFiles {
+    static func write(text: String, name: String, directory: URL? = nil) throws -> URL {
+        try write(data: Data(text.utf8), name: name, directory: directory)
+    }
+
+    static func write(data: Data, name: String, directory: URL? = nil) throws -> URL {
+        let folder = directory ?? FileManager.default.temporaryDirectory
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent(name)
+        try data.write(to: url, options: .atomic)
+        return url
+    }
+}
+
 enum CSVExporter {
     static let header = "date,wallet,category,type,amount,currency,note"
 

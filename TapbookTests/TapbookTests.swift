@@ -348,6 +348,47 @@ final class TapbookTests: XCTestCase {
         XCTAssertNil(ExportSpan.all.range(now: inside, startDay: 1, calendar: calendar))
     }
 
+    func testExportFilesWriteCSVAndABackupThatRestores() throws {
+        let store = try makeStore()
+        _ = try store.addTransaction(sample(
+            amount: 150,
+            wallet: SeedID.cash,
+            category: SeedID.food,
+            note: "Lunch",
+            date: date(2025, 8, 4, 9)
+        ))
+        let csvText = CSVExporter.render(
+            transactions: store.transactions(range: nil, walletID: nil, categoryID: nil, search: nil),
+            wallets: store.wallets(includeArchived: true),
+            categories: store.categories(),
+            currencyCode: "INR",
+            calendar: calendar
+        )
+        let folder = scratch()
+        let csvURL = try ExportFiles.write(text: csvText, name: "Tapbook.csv", directory: folder)
+        let csv = try String(contentsOf: csvURL, encoding: .utf8)
+        XCTAssertTrue(csv.contains("date,wallet,category,type,amount,currency,note"))
+        XCTAssertTrue(csv.contains("2025-08-04"))
+        XCTAssertTrue(csv.contains("Cash"))
+        XCTAssertTrue(csv.contains("Food"))
+        XCTAssertTrue(csv.contains("150"))
+        XCTAssertTrue(csv.contains("Lunch"))
+
+        let backupURL = try ExportFiles.write(
+            data: try ArchiveCoding.encode(store.exportArchive()),
+            name: "Tapbook.tapbook",
+            directory: folder
+        )
+        let decoded = try ArchiveCoding.decode(try Data(contentsOf: backupURL))
+        XCTAssertEqual(decoded.transactions.map(\.note), ["Lunch"])
+        let restored = try makeStore()
+        _ = try restored.addTransaction(sample(amount: 1, date: date(2025, 8, 5)))
+        try restored.replace(with: decoded)
+        let rows = restored.transactions(range: nil, walletID: nil, categoryID: nil, search: nil)
+        XCTAssertEqual(rows.map(\.note), ["Lunch"])
+        XCTAssertEqual(rows.map(\.categoryID), [SeedID.food])
+    }
+
     func testBackupRoundTripAndRejectedArchiveDoesNotWipe() throws {
         let store = try makeStore()
         var settings = store.settings()

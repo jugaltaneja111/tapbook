@@ -102,7 +102,7 @@ struct ShortcutRecipeSheet: View {
                 Section("Add the Tapbook action") {
                     step(1, "Open the Shortcuts app.")
                     step(2, "Find Tapbook, then tap Log Expense.")
-                    step(3, "The action asks “How much?”, then shows your categories, then “Note (optional)”.")
+                    step(3, "Leave Amount, Category, and Note empty. Do not set Note to Ask Each Time. Tapbook asks for the amount, then the category, then the note.")
                     step(4, "Other still needs a note. The wallet and date are optional and default to your default wallet and now.")
                     step(5, "Assign Log Expense to Back Tap or the Action Button. Shortcuts runs it in the background.")
                 }
