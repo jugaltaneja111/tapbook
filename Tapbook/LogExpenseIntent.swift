@@ -113,7 +113,7 @@ struct LogExpenseIntent: AppIntent {
         if let amount, amount > 0 {
             resolvedAmount = amount
         } else {
-            resolvedAmount = try await $amount.requestValue(IntentDialog("How much?"))
+            resolvedAmount = try await $amount.requestValue(IntentDialog("How much did you spend?"))
         }
         let resolvedCategory: CategoryEntity
         if let category {
@@ -145,6 +145,16 @@ struct LogExpenseIntent: AppIntent {
     }
 }
 
+enum ExpenseOperation: String, AppEnum {
+    case proceed, add, subtract
+    static var typeDisplayRepresentation = TypeDisplayRepresentation(name: "Next step")
+    static var caseDisplayRepresentations: [ExpenseOperation: DisplayRepresentation] = [
+        .proceed: "Continue to category",
+        .add: "+ Add",
+        .subtract: "− Subtract"
+    ]
+}
+
 struct CalculatedExpenseIntent: AppIntent {
     static var title: LocalizedStringResource = "Log Calculated Expense"
     static var description = IntentDescription("Enter an amount or add and subtract amounts before logging.")
@@ -153,14 +163,35 @@ struct CalculatedExpenseIntent: AppIntent {
     static var authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
     static var parameterSummary: some ParameterSummary {
-        Summary("Log \(\.$expression) for \(\.$category) · \(\.$note)") {
+        Summary("Calculate expense for \(\.$category) · \(\.$note)") {
+            \.$expression
             \.$wallet
             \.$date
         }
     }
 
-    @Parameter(title: "Expression", description: "For example, 250 + 180 - 30")
+    @Parameter(title: "Amount")
+    var firstAmount: Double?
+
+    @Parameter(title: "Next step")
+    var operation: ExpenseOperation?
+
+    @Parameter(title: "Next amount")
+    var operand: Double?
+
+    @Parameter(title: "Preset calculation", description: "Leave empty for the numeric keypad.")
     var expression: String?
+
+    private func checkedAmount(_ value: Double, digits: Int) throws -> Decimal {
+        guard value.isFinite, value > 0, value < 1_000_000_000_000 else {
+            throw StoreError.invalid("Enter a positive amount below one trillion.")
+        }
+        let amount = MoneyMath.decimal(from: value, scale: digits)
+        guard NSDecimalNumber(decimal: amount).doubleValue == value else {
+            throw StoreError.invalid("Too many decimal places for this currency.")
+        }
+        return amount
+    }
 
     @Parameter(title: "Category")
     var category: CategoryEntity?
@@ -176,13 +207,29 @@ struct CalculatedExpenseIntent: AppIntent {
 
     func perform() async throws -> some IntentResult {
         let store = try StoreHub.openShared()
-        let input: String
-        if let expression, !expression.isEmpty {
-            input = expression
+        let currency = store.settings().currencyCode
+        let digits = MoneyFormat.fractionDigits(for: currency)
+        let resolvedAmount: Double
+        if let expression, !expression.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            resolvedAmount = try ShortcutCalculation.amount(expression, digits: digits)
         } else {
-            input = try await $expression.requestValue(IntentDialog("Amount or calculation (250 + 180 - 30)"))
+            let first = try await $firstAmount.requestValue(IntentDialog("How much did you spend?"))
+            var total = try checkedAmount(first, digits: digits)
+            while true {
+                try Task.checkCancellation()
+                let formatted = MoneyFormat.currency(total, code: currency, locale: .current)
+                let choice = try await $operation.requestValue(IntentDialog(stringLiteral: "Total: " + formatted))
+                if choice == .proceed { break }
+                let question: IntentDialog = choice == .add ? "How much would you like to add?" : "How much would you like to subtract?"
+                let next = try await $operand.requestValue(question)
+                let value = try checkedAmount(next, digits: digits)
+                total += choice == .add ? value : -value
+                guard total > 0, total < 1_000_000_000_000 else {
+                    throw StoreError.invalid("The total must stay positive and below one trillion.")
+                }
+            }
+            resolvedAmount = try ShortcutCalculation.amount(NSDecimalNumber(decimal: total).stringValue, digits: digits)
         }
-        let resolvedAmount = try ShortcutCalculation.amount(input, digits: MoneyFormat.fractionDigits(for: store.settings().currencyCode))
         let resolvedCategory: CategoryEntity
         if let category {
             resolvedCategory = category

@@ -14,8 +14,8 @@ struct SetupGuideView: View {
                     "Leave Amount, Category and Note empty. Tapbook asks in that order, then saves silently. Other requires a note. Cancel stops the save."
                 ])
                 guideCard(title: "Log Calculated Expense", systemImage: "plus.forwardslash.minus", steps: [
-                    "In Shortcuts, choose Tapbook → Log Calculated Expense. Leave Expression, Category and Note empty.",
-                    "Type 250 + 180 - 30 or a single amount. Use a decimal point without commas. Pick a category and enter your note as usual."
+                    "In Shortcuts, choose Tapbook → Log Calculated Expense. Leave all fields empty for the number keypad.",
+                    "Enter an amount. Choose Add or Subtract to adjust the total, then Continue to category. Enter your note as usual."
                 ])
                 guideCard(title: "Siri", systemImage: "waveform", steps: [
                     "Say “Log expense in Tapbook” or “Add expense in Tapbook”.",
