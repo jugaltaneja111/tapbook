@@ -10,7 +10,7 @@ struct SettingsGear: View {
             Image(systemName: "slider.horizontal.3")
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(Theme.text)
-                .frame(width: 36, height: 36)
+                .frame(width: 44, height: 44)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Settings")
@@ -59,8 +59,8 @@ struct FilterPills<Option: Identifiable & Hashable>: View {
                             .font(.system(size: 15, weight: .semibold))
                             .padding(.horizontal, 16)
                             .padding(.vertical, 10)
-                            .foregroundStyle(selected ? Color.black : Theme.text)
-                            .background(selected ? Color.white : Theme.card, in: Capsule())
+                            .foregroundStyle(selected ? Theme.onAccent : Theme.text)
+                            .background(selected ? Theme.accent : Theme.card, in: Capsule())
                     }
                     .buttonStyle(.plain)
                 }
@@ -151,10 +151,10 @@ struct ToastBanner: View {
             if banner.canUndo {
                 Button("Undo", action: undo)
                     .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(Color.black)
+                    .foregroundStyle(Theme.onAccent)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .background(Color.white, in: Capsule())
+                    .background(Theme.accent, in: Capsule())
             }
         }
         .padding(.horizontal, 16)

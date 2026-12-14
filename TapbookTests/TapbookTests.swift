@@ -636,6 +636,18 @@ final class TapbookTests: XCTestCase {
         XCTAssertEqual(draft.categoryID, health.id)
     }
 
+    func testShortcutNoteAndWalletValidation() throws {
+        let store = try makeStore()
+        let now = Date()
+        try ExpenseLogger.commit(amount: 25, categoryID: SeedID.food, note: "  ", now: now, store: store)
+        try ExpenseLogger.commit(amount: 25, categoryID: SeedID.food, note: "  tea  ", now: now, store: store)
+        XCTAssertThrowsError(try ExpenseLogger.commit(amount: 25, categoryID: SeedID.food, walletID: "missing", store: store))
+        XCTAssertThrowsError(try ExpenseLogger.commit(amount: 25, categoryID: "missing", store: store))
+        let rows = store.transactions(range: nil, walletID: nil, categoryID: nil, search: nil)
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertTrue(rows.contains { $0.note == "tea" })
+    }
+
     func testIntentSaveWritesOnceUsesTheDefaultWalletAndRequiresANoteForOther() throws {
         let store = try makeStore()
         let now = Date(timeIntervalSince1970: 1_700_000_000)

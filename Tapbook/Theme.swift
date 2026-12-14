@@ -1,17 +1,27 @@
 import SwiftUI
+import UIKit
 
 enum Theme {
-    static let background = Color.black
-    static let card = Color(red: 28.0 / 255, green: 28.0 / 255, blue: 30.0 / 255)
-    static let raised = Color(red: 44.0 / 255, green: 44.0 / 255, blue: 46.0 / 255)
-    static let pace = Color(red: 0.25, green: 0.86, blue: 0.82)
-    static let line = Color.white.opacity(0.08)
-    static let text = Color(red: 0.97, green: 0.96, blue: 0.93)
-    static let secondary = Color.white.opacity(0.58)
-    static let tertiary = Color.white.opacity(0.36)
-    static let credit = Color(red: 0.36, green: 0.86, blue: 0.52)
-    static let accent = Color(red: 1.0, green: 0.38, blue: 0.28)
-    static let destructive = Color(red: 1.0, green: 0.34, blue: 0.31)
+    static let background = Color(uiColor: .systemGroupedBackground)
+    static let card = Color(uiColor: .secondarySystemGroupedBackground)
+    static let raised = Color(uiColor: .tertiarySystemGroupedBackground)
+    static let line = Color(uiColor: .separator)
+    static let text = Color.primary
+    static let secondary = Color.secondary
+    static let tertiary = Color(uiColor: .secondaryLabel)
+    static let credit = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.41, green: 0.89, blue: 0.56, alpha: 1)
+            : UIColor(red: 0.02, green: 0.43, blue: 0.20, alpha: 1)
+    })
+    static let accent = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.29, green: 0.89, blue: 0.74, alpha: 1)
+            : UIColor(red: 0.01, green: 0.40, blue: 0.32, alpha: 1)
+    })
+    static let onAccent = Color(uiColor: .systemBackground)
+    static let pace = accent
+    static let destructive = Color.red
 }
 
 extension Color {

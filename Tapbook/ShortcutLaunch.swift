@@ -21,8 +21,8 @@ struct QuickLaunchSection: View {
                         .font(.system(size: 17, weight: .semibold))
                         .frame(maxWidth: .infinity)
                         .frame(height: 50)
-                        .foregroundStyle(.black)
-                        .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .foregroundStyle(Theme.onAccent)
+                        .background(Theme.accent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 if !model.settings.shortcutInstalled {
@@ -56,7 +56,6 @@ struct QuickLaunchSection: View {
             NavigationStack {
                 LaunchGuideView(guide: item)
             }
-            .preferredColorScheme(.dark)
         }
     }
 
@@ -137,7 +136,6 @@ struct ShortcutRecipeSheet: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
     }
 
     private func step(_ number: Int, _ text: String) -> some View {

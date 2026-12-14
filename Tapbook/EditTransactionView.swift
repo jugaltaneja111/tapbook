@@ -51,7 +51,7 @@ struct EditTransactionView: View {
                 }
                 if let errorText {
                     Text(errorText)
-                        .foregroundStyle(Theme.accent)
+                        .foregroundStyle(Theme.destructive)
                 }
             }
             .scrollContentBackground(.hidden)
@@ -67,7 +67,6 @@ struct EditTransactionView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
     }
 
     private func save() {

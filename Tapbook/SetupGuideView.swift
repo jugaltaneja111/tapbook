@@ -11,11 +11,11 @@ struct SetupGuideView: View {
                     "Open the Shortcuts app and find Tapbook → Log Expense.",
                     "On the iPhone, open Settings → Accessibility → Touch → Back Tap.",
                     "Choose Double Tap or Triple Tap, then choose Log Expense.",
-                    "The next tap asks how much and the category, then saves without opening Tapbook."
+                    "Leave Amount, Category and Note empty. Tapbook asks in that order, then saves silently. Other requires a note. Cancel stops the save."
                 ])
                 guideCard(title: "Siri", systemImage: "waveform", steps: [
                     "Say “Log expense in Tapbook” or “Add expense in Tapbook”.",
-                    "Siri asks for the amount and category. The wallet and note are optional.",
+                    "Siri asks for the amount, category and note. Leave the wallet empty to use your default.",
                     "Tapbook writes the expense in the background and updates the widgets. It does not have to come to the front."
                 ])
                 guideCard(title: "Lock Screen & Home Screen", systemImage: "rectangle.on.rectangle", steps: [

@@ -17,6 +17,7 @@ private enum SettingsRoute: Hashable {
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("tapbook.appearance") private var appearanceMode = "system"
     @State private var budgetText = ""
     @State private var importing = false
     @State private var pendingURL: URL?
@@ -32,6 +33,14 @@ struct SettingsView: View {
         @Bindable var model = model
         NavigationStack {
             List {
+                Section("Appearance") {
+                    Picker("Theme", selection: $appearanceMode) {
+                        Text("System").tag("system")
+                        Text("Light").tag("light")
+                        Text("Dark").tag("dark")
+                    }
+                    .pickerStyle(.segmented)
+                }
                 Section("Currency") {
                     NavigationLink(value: SettingsRoute.currency) {
                         LabeledContent("Currency") {
@@ -172,7 +181,6 @@ struct SettingsView: View {
                 Button("Cancel", role: .cancel) { deletingCategory = nil }
             }
         }
-        .preferredColorScheme(.dark)
         .onAppear {
             budgetText = model.settings.monthlyBudget.map(DecimalCoding.encode) ?? ""
         }
@@ -246,7 +254,6 @@ struct SettingsView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
         .presentationDetents([.medium])
     }
 
@@ -266,7 +273,6 @@ struct SettingsView: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { editingCycle = false } }
             }
         }
-        .preferredColorScheme(.dark)
         .presentationDetents([.medium])
     }
 
@@ -421,7 +427,7 @@ struct ExportView: View {
             }
             .disabled(file == nil)
             if let errorText {
-                Text(errorText).foregroundStyle(Theme.accent)
+                Text(errorText).foregroundStyle(Theme.destructive)
             }
         }
         .navigationTitle("Export CSV")

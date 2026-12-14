@@ -182,7 +182,7 @@ struct AnalyticsView: View {
                 .foregroundStyle(Theme.secondary)
             Text(value)
                 .font(.system(size: 28, weight: .bold))
-                .foregroundStyle(over ? Theme.accent : Theme.text)
+                .foregroundStyle(over ? Theme.destructive : Theme.text)
                 .minimumScaleFactor(0.5)
                 .lineLimit(1)
             if let detail {
@@ -193,9 +193,9 @@ struct AnalyticsView: View {
             if let progress {
                 GeometryReader { proxy in
                     ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.08))
+                        Capsule().fill(Theme.line)
                         Capsule()
-                            .fill(over ? Theme.accent : Theme.pace)
+                            .fill(over ? Theme.destructive : Theme.pace)
                             .frame(width: proxy.size.width * progress)
                     }
                 }
@@ -308,7 +308,7 @@ struct AnalyticsView: View {
             .font(.system(size: 15, weight: .semibold))
             GeometryReader { proxy in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.06))
+                    Capsule().fill(Theme.line)
                     Capsule()
                         .fill(color)
                         .frame(width: max(4, proxy.size.width * min(max(row.share, 0), 1)))
@@ -379,6 +379,5 @@ private struct DrillView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
     }
 }

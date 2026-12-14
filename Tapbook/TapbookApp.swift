@@ -3,13 +3,14 @@ import UIKit
 
 @main
 struct TapbookApp: App {
+    @AppStorage("tapbook.appearance") private var appearanceMode = "system"
     @State private var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
         let appearance = UITabBarAppearance()
         appearance.configureWithOpaqueBackground()
-        appearance.backgroundColor = .black
+        appearance.backgroundColor = .systemGroupedBackground
         UITabBar.appearance().standardAppearance = appearance
         UITabBar.appearance().scrollEdgeAppearance = appearance
         let model = AppModel()
@@ -21,8 +22,8 @@ struct TapbookApp: App {
         WindowGroup {
             RootView()
                 .environment(model)
-                .preferredColorScheme(.dark)
-                .tint(Theme.text)
+                .preferredColorScheme(appearanceMode == "dark" ? .dark : (appearanceMode == "light" ? .light : nil))
+                .tint(Theme.accent)
                 .onOpenURL { model.open($0) }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {

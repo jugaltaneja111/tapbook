@@ -173,7 +173,7 @@ private struct WalletEditor: View {
                     }
                 }
                 if let errorText {
-                    Text(errorText).foregroundStyle(Theme.accent)
+                    Text(errorText).foregroundStyle(Theme.destructive)
                 }
             }
             .scrollContentBackground(.hidden)
@@ -188,7 +188,6 @@ private struct WalletEditor: View {
                 Button("Delete", role: .destructive, action: delete)
             }
         }
-        .preferredColorScheme(.dark)
     }
 
     private var emojiChoices: some View {
@@ -215,7 +214,7 @@ private struct WalletEditor: View {
                     Circle()
                         .fill(Color(hex: hex))
                         .frame(width: 26, height: 26)
-                        .overlay(Circle().stroke(Color.white, lineWidth: colorHex == hex ? 2 : 0))
+                        .overlay(Circle().stroke(Theme.text, lineWidth: colorHex == hex ? 2 : 0))
                 }
                 .buttonStyle(.plain)
             }
@@ -324,7 +323,7 @@ struct CategoryEditor: View {
                     Button("Delete category", role: .destructive) { confirmingDelete = true }
                 }
                 if let errorText {
-                    Text(errorText).foregroundStyle(Theme.accent)
+                    Text(errorText).foregroundStyle(Theme.destructive)
                 }
             }
             .scrollContentBackground(.hidden)
@@ -339,7 +338,6 @@ struct CategoryEditor: View {
                 Button("Delete", role: .destructive, action: delete)
             }
         }
-        .preferredColorScheme(.dark)
     }
 
     private func save() {

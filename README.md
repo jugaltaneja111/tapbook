@@ -81,7 +81,7 @@ Export CSV from Settings for this cycle, last cycle, this year, all time, or a c
 
 ## Log from Shortcuts
 
-Open Tapbook once after installing. Shortcuts then lists **Tapbook → Log Expense**. Leave Amount, Category, and Note empty in the shortcut. Do not set Note to Ask Each Time. Tapbook then asks for the amount, then the category, then the note, and saves without opening. **Other** still needs a note. A blank note is saved as no note. Wallet and Date stay under Show More and are not asked; the default wallet and the current time are used. The confirmation is a dialog such as “Saved ₹150 · Food”.
+Open Tapbook once after installing. Shortcuts then lists **Tapbook → Log Expense**. Leave Amount, Category, and Note empty in the shortcut. Do not set Note to Ask Each Time. Tapbook then asks for the amount, then the category, then the note, and saves without opening. **Other** still needs a note. A blank note is saved as no note. Wallet and Date stay under Show More and are not asked; the default wallet and the current time are used. Tapbook returns silently after saving. Cancelling the note prompt stops the action without saving. A prefilled note skips the prompt.
 
 Settings → **Export CSV** and **Back up to a file** open the iOS share sheet. **Restore from a file** replaces the data on the phone after you confirm.
 

@@ -36,14 +36,15 @@ struct LogView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     VStack(spacing: 2) {
-                        Text("How much?")
+                        Text(isCredit ? "Credit" : "Expense")
                             .font(.subheadline)
                             .foregroundStyle(Theme.secondary)
                         HStack(alignment: .firstTextBaseline, spacing: 4) {
                             Text(CurrencyCatalog.symbol(for: model.settings.currencyCode))
-                                .font(.system(size: 40, weight: .bold))
+                                .font(.system(size: 32, weight: .semibold, design: .rounded))
                             Text(amountText)
-                                .font(.system(size: 56, weight: .bold))
+                                .font(.system(size: 56, weight: .bold, design: .rounded))
+                                .monospacedDigit()
                                 .contentTransition(.numericText())
                                 .minimumScaleFactor(0.45)
                                 .lineLimit(1)
@@ -52,7 +53,7 @@ struct LogView: View {
                         if let linkHint {
                             Text(linkHint)
                                 .font(.subheadline.weight(.medium))
-                                .foregroundStyle(Theme.accent)
+                                .foregroundStyle(Theme.destructive)
                                 .multilineTextAlignment(.center)
                         }
                     }
@@ -113,7 +114,6 @@ struct LogView: View {
                     }
             }
             .presentationDetents([.medium, .large])
-            .preferredColorScheme(.dark)
         }
     }
 
@@ -214,7 +214,7 @@ struct LogView: View {
             if needsNote && noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Text(notePrompt ? "Add a short note for Other." : "Other needs a short note, like “Ironing”.")
                     .font(.caption)
-                    .foregroundStyle(notePrompt ? Theme.accent : Theme.tertiary)
+                    .foregroundStyle(notePrompt ? Theme.destructive : Theme.tertiary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -228,7 +228,7 @@ struct LogView: View {
                 .font(.system(size: 15, weight: .semibold))
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
-                .foregroundStyle(isCredit ? Color.black : Theme.secondary)
+                .foregroundStyle(isCredit ? Theme.onAccent : Theme.secondary)
                 .background(isCredit ? Theme.credit : Theme.raised, in: Capsule())
         }
         .buttonStyle(.plain)
@@ -238,12 +238,12 @@ struct LogView: View {
     private var saveButton: some View {
         let enabled = canSave
         return Button(action: save) {
-            Text("Save")
+            Text(isCredit ? "Save Credit" : "Save Expense")
                 .font(.system(size: 17, weight: .semibold))
                 .frame(maxWidth: .infinity)
                 .frame(height: 52)
-                .foregroundStyle(enabled ? Color.black : Theme.secondary)
-                .background(enabled ? Color.white : Theme.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .foregroundStyle(enabled ? Theme.onAccent : Theme.secondary)
+                .background(enabled ? Theme.accent : Theme.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(PressStyle())
         .disabled(!enabled)

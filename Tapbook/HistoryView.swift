@@ -166,7 +166,7 @@ struct HistoryView: View {
             } label: {
                 Label("Edit", systemImage: "pencil")
             }
-            .tint(.orange)
+            .tint(Theme.accent)
         }
         .accessibilityHint("Swipe right to edit, left to delete")
     }

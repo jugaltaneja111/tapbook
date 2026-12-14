@@ -105,7 +105,7 @@ struct LogExpenseIntent: AppIntent {
     @Parameter(title: "Date", description: "Uses the current time when this is left empty.")
     var date: Date?
 
-    func perform() async throws -> some IntentResult & ProvidesDialog {
+    func perform() async throws -> some IntentResult {
         let store = try StoreHub.openShared()
         // Ask here, in this order. Shortcuts asks an "Ask Each Time" field before perform,
         // so those fields must stay empty in the shortcut or the note can appear first.
@@ -121,11 +121,18 @@ struct LogExpenseIntent: AppIntent {
         } else {
             resolvedCategory = try await $category.requestValue(IntentDialog("Category"))
         }
-        let noteText = await resolveNote(for: resolvedCategory.name)
-        if resolvedCategory.name.compare("Other", options: .caseInsensitive) == .orderedSame && noteText.isEmpty {
-            return .result(dialog: IntentDialog("Add a note for Other"))
+        // A cancelled prompt must stop the action before any write.
+        let supplied = note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let needsNote = resolvedCategory.name.caseInsensitiveCompare("Other") == .orderedSame
+        let noteText: String
+        if supplied.isEmpty {
+            let prompt: IntentDialog = needsNote ? "Add a note for Other" : "Note (optional)"
+            noteText = try await $note.requestValue(prompt)
+        } else {
+            noteText = supplied
         }
-        let message = try ExpenseLogger.commit(
+        try Task.checkCancellation()
+        try ExpenseLogger.commit(
             amount: resolvedAmount,
             categoryID: resolvedCategory.id,
             walletID: wallet?.id,
@@ -134,32 +141,7 @@ struct LogExpenseIntent: AppIntent {
             store: store
         )
         WidgetCenter.shared.reloadAllTimelines()
-        return .result(dialog: IntentDialog(stringLiteral: message))
-    }
-
-    /// Shortcuts does not ask for an optional parameter that was left empty. Ask after the category.
-    private func resolveNote(for categoryName: String) async -> String {
-        var text = note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if note == nil || text.isEmpty {
-            text = await promptNote("Note (optional)") ?? ""
-        }
-        let needsNote = categoryName.compare("Other", options: .caseInsensitive) == .orderedSame
-        var attempts = 0
-        while needsNote && text.isEmpty && attempts < 4 {
-            attempts += 1
-            guard let answer = await promptNote("Add a note for Other") else { return "" }
-            text = answer
-        }
-        return text
-    }
-
-    private func promptNote(_ prompt: String) async -> String? {
-        do {
-            let value = try await $note.requestValue(IntentDialog(stringLiteral: prompt))
-            return value.trimmingCharacters(in: .whitespacesAndNewlines)
-        } catch {
-            return nil
-        }
+        return .result()
     }
 }
 
