@@ -527,14 +527,20 @@ enum WalletChoice: Equatable {
 
 struct WidgetOptions: Codable {
     var hidden = true
+    var todayOnly: Bool? = nil
+    var showsToday: Bool { !hidden || todayOnly == true }
     var accent = "Mint"
     var appearance = "system"
     var startDay = 1
 
     static var url: URL { StoreLocation.resolve().directory.appendingPathComponent("widget-options.json") }
     static func load() -> Self {
-        guard let data = try? Data(contentsOf: url), let value = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
-        return value
+        let database = url.deletingLastPathComponent().appendingPathComponent("tapbook.sqlite")
+        if FileManager.default.fileExists(atPath: database.path) {
+            guard let data = try? Data(contentsOf: url) else { return Self() }
+            return (try? JSONDecoder().decode(Self.self, from: data)) ?? Self()
+        }
+        return KeychainVault.widgetPreferences() ?? Self()
     }
 
     static func remainingDays(now: Date, day: Int, calendar: Calendar) -> Int {

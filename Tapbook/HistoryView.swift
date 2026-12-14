@@ -101,6 +101,18 @@ struct HistoryView: View {
             }
         }
         .listStyle(.plain)
+        .onChange(of: model.todayRequest, initial: true) { _, request in
+            guard request != nil else { return }
+            editing = nil
+            pendingDelete = nil
+            search = ""
+            onlyStars = false
+            filterID = nil
+            walletID = nil
+            custom = false
+            scope = .today
+            model.todayRequest = nil
+        }
         .readable(maxWidth: 820)
         .scrollContentBackground(.hidden)
         .readable()

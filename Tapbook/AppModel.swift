@@ -24,6 +24,7 @@ final class AppModel {
     var categories: [Category] = []
     var settings = AppSettings.fresh
     var revision = 0
+    var todayRequest: UUID?
     var tab: AppTab = .log
     var showingSettings = false
     var banner: BannerState?
@@ -75,16 +76,26 @@ final class AppModel {
     func publishOptions() {
         let prefs = UserDefaults.standard
         let options = WidgetOptions(hidden: prefs.object(forKey: "hideWidget") as? Bool ?? true,
+            todayOnly: prefs.bool(forKey: "todayOnly"),
             accent: prefs.string(forKey: "accent") ?? "Mint",
             appearance: prefs.string(forKey: "tapbook.appearance") ?? "system",
             startDay: settings.cycleStartDay)
         do {
-            try JSONEncoder().encode(options).write(to: WidgetOptions.url, options: .atomic)
+            let data = try JSONEncoder().encode(options)
+            KeychainVault.publishWidgetPreferences(data)
+            try data.write(to: WidgetOptions.url, options: .atomic)
             WidgetCenter.shared.reloadAllTimelines()
         } catch { show(error) }
     }
 
     func open(_ url: URL) {
+        if url.scheme == "tapbook", url.host == "today" {
+            showingSettings = false
+            favouritePicker = false
+            todayRequest = UUID()
+            tab = .history
+            return
+        }
         if url.scheme == "tapbook", url.host == "favourites" {
             tab = .log
             favouritePicker = true

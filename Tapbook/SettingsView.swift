@@ -502,6 +502,7 @@ private enum ExportChoice: String, CaseIterable, Identifiable {
 private struct BookPreferences: View {
     @AppStorage("askWallet") private var ask = true
     @AppStorage("accent") private var accent = "Mint"
+    @AppStorage("todayOnly") private var todayOnly = false
     @AppStorage("hideWidget") private var hide = true
     @AppStorage("mask") private var mask = false
     @AppStorage("bookLock") private var lock = false
@@ -545,9 +546,19 @@ private struct BookPreferences: View {
                 }
             }
             Toggle("Hide History and Analytics amounts", isOn: $mask)
-            Toggle("Hide widget amounts", isOn: $hide)
+            Picker("Widget amounts", selection: Binding(
+                get: { hide ? (todayOnly ? 1 : 0) : 2 },
+                set: { value in
+                    todayOnly = value == 1
+                    hide = value != 2
+                }
+            )) {
+                Text("Hidden").tag(0)
+                Text("Today only").tag(1)
+                Text("All widgets").tag(2)
+            }
         } header: { Text("Privacy") } footer: {
-            Text("Face ID, Touch ID or passcode protects the app. Shortcuts can still log expenses. The app switcher is covered automatically. Widget changes take effect on refresh.")
+            Text("Face ID, Touch ID or passcode protects the app. Shortcuts can still log expenses. The app switcher is covered automatically. Today shows spending less credits across all wallets. Widget amounts can be visible on your Home or Lock Screen after refresh.")
         }
         .alert("Device authentication was unsuccessful", isPresented: $error) { Button("OK") {} }
     }

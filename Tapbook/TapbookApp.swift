@@ -6,6 +6,7 @@ import LocalAuthentication
 struct TapbookApp: App {
     @AppStorage("tapbook.appearance") private var appearanceMode = "system"
     @AppStorage("accent") private var accent = "Mint"
+    @AppStorage("todayOnly") private var todayOnly = false
     @AppStorage("hideWidget") private var hideWidget = true
     @State private var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
@@ -24,7 +25,7 @@ struct TapbookApp: App {
     var body: some Scene {
         WindowGroup {
             ProtectedBook()
-                .onChange(of: [accent, appearanceMode, String(hideWidget)]) { _, _ in model.publishOptions() }
+                .onChange(of: [accent, appearanceMode, String(hideWidget), String(todayOnly)]) { _, _ in model.publishOptions() }
                 .environment(model)
                 .preferredColorScheme(appearanceMode == "dark" ? .dark : (appearanceMode == "light" ? .light : nil))
                 .tint(Theme.swatch(accent))

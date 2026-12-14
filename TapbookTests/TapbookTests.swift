@@ -779,6 +779,29 @@ final class TapbookTests: XCTestCase {
         XCTAssertEqual(summary.projected, 210)
     }
 
+    func testTodayWidgetPrivacyChoices() throws {
+        var options = WidgetOptions()
+        XCTAssertFalse(options.showsToday)
+        options.todayOnly = true
+        let restored = try JSONDecoder().decode(WidgetOptions.self, from: JSONEncoder().encode(options))
+        XCTAssertTrue(restored.showsToday)
+        XCTAssertTrue(restored.hidden)
+        options.todayOnly = false
+        options.hidden = false
+        XCTAssertTrue(options.showsToday)
+    }
+
+    func testTodayAcrossWalletsWithCreditAndMidnight() throws {
+        let store = try makeStore()
+        let day = date(2025, 3, 5)
+        _ = try store.addTransaction(sample(amount: 80, date: day))
+        _ = try store.addTransaction(sample(amount: 50, wallet: SeedID.bank, date: day))
+        _ = try store.addTransaction(sample(amount: 10, credit: true, date: day))
+        _ = try store.addTransaction(sample(amount: 200, date: date(2025, 3, 4)))
+        XCTAssertEqual(store.widgetSnapshot(now: day, calendar: calendar).todaySpendDecimal, 120)
+        XCTAssertEqual(store.widgetSnapshot(now: date(2025, 3, 6, 0), calendar: calendar).todaySpendDecimal, 0)
+    }
+
     func testWidgetLoaderReadsTheSameDatabase() throws {
         let store = try makeStore()
         var settings = store.settings()

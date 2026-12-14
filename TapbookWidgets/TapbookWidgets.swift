@@ -19,7 +19,8 @@ struct BudgetProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<BudgetEntry>) -> Void) {
         let entry = BudgetEntry(date: Date(), snapshot: WidgetLoader.load())
         let next = Calendar.current.date(byAdding: .minute, value: 30, to: Date()) ?? Date().addingTimeInterval(1800)
-        completion(Timeline(entries: [entry], policy: .after(next)))
+        let midnight = BudgetCycle.dayRange(containing: entry.date, calendar: Calendars.expense()).end
+        completion(Timeline(entries: [entry], policy: .after(min(next, midnight))))
     }
 }
 
@@ -231,7 +232,7 @@ private extension ShortcutWidgetMode {
             ActionWidgetView(mode: mode, entry: entry)
         }
         .configurationDisplayName(Text(mode.title))
-        .description(Text(mode == .favourites ? "Choose a saved favourite to review." : "Tap to open expense entry."))
+        .description(Text(mode == .today ? "Net spending today across all wallets. Tap for today’s history." : (mode == .favourites ? "Choose a saved favourite to review." : "Tap to open expense entry.")))
         .supportedFamilies([.systemSmall, .accessoryRectangular, .accessoryCircular])
     }
 }
@@ -261,9 +262,12 @@ private struct ActionWidgetView: View {
         let data = entry.snapshot
         if mode == .quick { return "Add expense" }
         if mode == .favourites { return "Choose entry" }
-        if entry.options.hidden { return "Hidden" }
+        if mode == .today ? !entry.options.showsToday : entry.options.hidden { return "Hidden" }
         if data.updatedAt.timeIntervalSince1970 <= 0 { return "Open Tapbook" }
-        if mode == .today { return MoneyFormat.currency(data.todaySpendDecimal, code: data.currencyCode) }
+        if mode == .today {
+            guard Calendars.expense().isDate(data.updatedAt, inSameDayAs: entry.date) else { return "Refresh in app" }
+            return MoneyFormat.currency(data.todaySpendDecimal, code: data.currencyCode)
+        }
         guard let left = data.budgetLeftDecimal else { return "Set budget" }
         let days = WidgetOptions.remainingDays(now: entry.date, day: entry.options.startDay, calendar: Calendars.expense())
         return MoneyFormat.currency(max(0, left) / Decimal(days), code: data.currencyCode)
@@ -283,7 +287,7 @@ private struct ActionWidgetView: View {
         }
         .frame(maxWidth: .infinity, alignment: family == .accessoryCircular ? .center : .leading)
         .environment(\.colorScheme, scheme)
-        .widgetURL(URL(string: mode == .favourites ? "tapbook://favourites" : "tapbook://log"))
+        .widgetURL(URL(string: mode == .today ? "tapbook://today" : (mode == .favourites ? "tapbook://favourites" : "tapbook://log")))
         .containerBackground(for: .widget) {
             if family == .systemSmall { scheme == .dark ? Color.black : Color.white }
             else { AccessoryWidgetBackground() }
