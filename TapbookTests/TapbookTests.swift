@@ -61,6 +61,30 @@ final class TapbookTests: XCTestCase {
         XCTAssertEqual(metrics(nil).net, -10)
     }
 
+    func testTapUsagePrefersRecentExpensesAndIgnoresCredits() throws {
+        let store = try makeStore()
+        let a = try store.addTransaction(sample(amount: 4, date: date(2025, 3, 1)))
+        let b = try store.addTransaction(sample(amount: 8, wallet: SeedID.bank, date: date(2025, 3, 2)))
+        let c = try store.addTransaction(sample(amount: 1, category: SeedID.transport, date: date(2025, 3, 3)))
+        let d = try store.addTransaction(sample(amount: 1, credit: true, date: date(2025, 3, 4)))
+        let usage = TapUsage([d,c,b,a])
+        XCTAssertEqual(usage.recent, [SeedID.transport, SeedID.food])
+        XCTAssertEqual(usage.frequent, [SeedID.food, SeedID.transport])
+        XCTAssertEqual(usage.wallet[SeedID.food], SeedID.bank)
+        XCTAssertTrue(TapUsage([d]).wallet.isEmpty)
+    }
+
+    func testTemplateRoundTrip() throws {
+        let item = TapTemplate(title: "Lunch", categoryID: SeedID.food, walletID: SeedID.cash,
+                               amount: 12.75, code: "INR", credit: false, note: "🌯")
+        let copy = try JSONDecoder().decode(TapTemplate.self, from: JSONEncoder().encode(item))
+        XCTAssertEqual(copy.id, item.id)
+        XCTAssertEqual(copy.amount, item.amount)
+        XCTAssertEqual(copy.note, item.note)
+        XCTAssertEqual(copy.walletID, item.walletID)
+        XCTAssertEqual(copy.code, item.code)
+    }
+
     func testFreshStoreSeedsWalletsCategoriesAndINR() throws {
         let store = try makeStore()
         XCTAssertEqual(store.schemaVersion(), 2)

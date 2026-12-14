@@ -47,3 +47,33 @@ enum CategorySymbol {
         return nil
     }
 }
+
+struct TapUsage {
+    var recent: [String] = []
+    var frequent: [String] = []
+    var wallet: [String: String] = [:]
+
+    init(_ rows: [Transaction] = []) {
+        var counts: [String: Int] = [:]
+        for row in rows where !row.isCredit {
+            let id = row.categoryID
+            if wallet[id] == nil {
+                wallet[id] = row.walletID
+                recent.append(id)
+            }
+            counts[id, default: 0] += 1
+        }
+        frequent = recent.sorted { counts[$0, default: 0] > counts[$1, default: 0] }
+    }
+}
+
+struct TapTemplate: Identifiable, Codable {
+    var id = UUID()
+    let title: String
+    let categoryID: String
+    let walletID: String
+    let amount: Decimal
+    let code: String
+    let credit: Bool
+    let note: String
+}
