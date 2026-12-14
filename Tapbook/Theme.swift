@@ -3,7 +3,9 @@ import UIKit
 
 enum Theme {
     static let background = Color(uiColor: .systemGroupedBackground)
-    static let card = Color(uiColor: .secondarySystemGroupedBackground)
+    static let card = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(white: 0.085, alpha: 1) : .secondarySystemGroupedBackground
+    })
     static let raised = Color(uiColor: .tertiarySystemGroupedBackground)
     static let line = Color(uiColor: .separator)
     static let text = Color.primary
@@ -68,7 +70,7 @@ extension View {
     }
 
     func tapbookCard() -> some View {
-        padding(16)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        padding(14)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 }

@@ -779,6 +779,37 @@ final class TapbookTests: XCTestCase {
         XCTAssertEqual(summary.projected, 210)
     }
 
+    func testFilteredDisplayMetrics() throws {
+        let store = try makeStore()
+        let day = date(2025, 3, 5)
+        _ = try store.addTransaction(sample(amount: 60, date: day))
+        _ = try store.addTransaction(sample(amount: 90, date: day))
+        _ = try store.addTransaction(sample(amount: 20, credit: true, date: day))
+        _ = try store.addTransaction(sample(amount: 500, wallet: SeedID.bank, date: day))
+        let rows = store.transactions(range: nil, walletID: SeedID.cash, categoryID: nil, search: nil)
+        let summary = DisplayMetrics(rows)
+        XCTAssertEqual(summary.net, 130)
+        XCTAssertEqual(summary.net, Analytics.net(of: rows))
+        XCTAssertEqual(summary.gross, 150)
+        XCTAssertEqual(summary.credits, 20)
+        XCTAssertEqual(summary.count, 3)
+        XCTAssertEqual(summary.average, 75)
+        XCTAssertNil(DisplayMetrics([]).average)
+        XCTAssertNil(DisplayMetrics(rows.filter(\.isCredit)).average)
+    }
+
+    func testPreviousCycleAnchorAcrossYear() {
+        let now = date(2026, 1, 3)
+        let anchor = DisplayMetrics.anchor(period: .month, offset: -1, day: 10, now: now, calendar: calendar)
+        XCTAssertTrue(calendar.isDate(anchor, inSameDayAs: date(2025, 12, 9)))
+        XCTAssertEqual(DisplayMetrics.anchor(period: .month, offset: 0, day: 10, now: now, calendar: calendar), now)
+    }
+
+    func testColourSuggestionsUseLeastUsed() {
+        XCTAssertEqual(DisplayMetrics.suggestedColor(["AA", "BB"], used: ["aa"]), "BB")
+        XCTAssertEqual(DisplayMetrics.suggestedColor(["AA", "BB"], used: ["AA", "BB", "BB"]), "AA")
+    }
+
     func testTodayWidgetPrivacyChoices() throws {
         var options = WidgetOptions()
         XCTAssertFalse(options.showsToday)

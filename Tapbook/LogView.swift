@@ -9,7 +9,7 @@ private enum LogDay: Hashable {
 struct LogView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("tapbook.stars") private var stars = ""
-    @AppStorage("tapbook.calc") private var calculator = true
+    @AppStorage("tapbook.calc") private var calculator = false
     @State private var subtotal: Decimal?
     @State private var subtract = false
     @AppStorage("haptics") private var haptics = true
@@ -38,6 +38,13 @@ struct LogView: View {
                     Image(systemName: stars.isEmpty ? "star" : "star.fill").frame(width: 44, height: 44)
                 }.accessibilityLabel("Favourites")
                 Spacer()
+                Button { calculator.toggle() } label: {
+                    Image(systemName: calculator ? "plus.forwardslash.minus" : "number")
+                        .frame(width: 44, height: 44)
+                        .foregroundStyle(calculator ? Theme.accent : Theme.secondary)
+                }
+                .disabled(subtotal != nil)
+                .accessibilityLabel(calculator ? "Hide calculator" : "Show calculator")
                 SettingsGear()
             }
             .padding(.horizontal, 16)
@@ -45,14 +52,14 @@ struct LogView: View {
             ScrollView {
                 VStack(spacing: 12) {
                     VStack(spacing: 2) {
-                        Text(isCredit ? "Credit" : "Expense")
+                        Text(isCredit ? "Credit amount" : "How much?")
                             .font(.subheadline)
                             .foregroundStyle(Theme.secondary)
                         HStack(alignment: .firstTextBaseline, spacing: 4) {
                             Text(CurrencyCatalog.symbol(for: model.settings.currencyCode))
-                                .font(.system(size: 32, weight: .semibold, design: .rounded))
+                                .font(.system(size: 38, weight: .bold, design: .rounded))
                             Text(MoneyFormat.entry(amountText, code: model.settings.currencyCode))
-                                .font(.system(size: 56, weight: .bold, design: .rounded))
+                                .font(.system(size: 60, weight: .heavy, design: .rounded))
                                 .monospacedDigit()
                                 .contentTransition(.numericText())
                                 .minimumScaleFactor(0.45)
@@ -69,6 +76,7 @@ struct LogView: View {
                     .frame(maxWidth: .infinity)
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel("Amount \(amountText)")
+                    Divider().padding(.vertical, 3)
                     categoryRow
                     dateRow
                     HStack(spacing: 12) {
@@ -89,7 +97,7 @@ struct LogView: View {
             .scrollDismissesKeyboard(.interactively)
             if !noteFocused {
                 if calculator || subtotal != nil { calculationBar }
-                Keypad(fractionDigits: digits, keyHeight: size == .regular ? 62 : (calculator ? 48 : 58), clear: {
+                Keypad(fractionDigits: digits, keyHeight: size == .regular ? 62 : (calculator ? 51 : 62), clear: {
                     amountText = "0"
                     subtotal = nil
                     subtract = false
@@ -185,16 +193,17 @@ struct LogView: View {
                             noteFocused = true
                         }
                     } label: {
-                        VStack(spacing: 4) {
+                        HStack(spacing: 8) {
                             Text(category.emoji).font(.title3)
                             Text(category.name)
                                 .font(.system(size: 15, weight: .semibold))
                         }
-                        .padding(.horizontal, 11)
+                        .padding(.horizontal, 15)
                         .padding(.vertical, 10)
-                        .foregroundStyle(Theme.text)
-                        .background(selected ? color.opacity(0.18) : Theme.card, in: RoundedRectangle(cornerRadius: 16))
-                        .overlay(RoundedRectangle(cornerRadius: 16).stroke(selected ? color : Color.clear, lineWidth: 1.5))
+                        .foregroundStyle(selected ? Theme.text : Theme.secondary)
+                        .background(selected ? color.opacity(0.17) : Theme.card, in: Capsule())
+                        .overlay(Capsule().strokeBorder(selected ? color : Color.clear, lineWidth: 1.5))
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                     .buttonStyle(.plain)
                 }
@@ -204,7 +213,8 @@ struct LogView: View {
     }
 
     private var dateRow: some View {
-        HStack(spacing: 18) {
+        HStack(spacing: 12) {
+            Spacer(minLength: 0)
             dateControl("Today", selected: isToday) { logDay = .today }
             dateControl("Yesterday", selected: isYesterday) { logDay = .yesterday }
             dateControl(customTitle, selected: isCustom) {
@@ -260,7 +270,7 @@ struct LogView: View {
     private var saveButton: some View {
         let enabled = canSave && subtotal == nil
         return Button(action: save) {
-            Text(isCredit ? "Save Credit" : "Save Expense")
+            Text(isCredit ? "Save credit" : "Save")
                 .font(.system(size: 17, weight: .semibold))
                 .frame(maxWidth: .infinity)
                 .frame(height: 52)

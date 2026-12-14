@@ -26,7 +26,7 @@ struct ScreenHeader: View {
         ZStack {
             VStack(spacing: 2) {
                 Text(title)
-                    .font(.system(size: 28, weight: .bold))
+                    .font(.system(size: 25, weight: .bold, design: .rounded))
                     .foregroundStyle(Theme.text)
                 if let subtitle {
                     Text(subtitle)
@@ -52,24 +52,28 @@ struct FilterPills<Option: Identifiable & Hashable>: View {
     var select: (Option) -> Void
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(options) { option in
-                    let selected = option.id == selection.id
-                    Button {
-                        select(option)
-                    } label: {
-                        Text(title(option))
-                            .font(.system(size: 15, weight: .semibold))
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
-                            .foregroundStyle(selected ? Theme.onAccent : Theme.text)
-                            .background(selected ? Theme.accent : Theme.card, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
+        HStack(spacing: 6) {
+            ForEach(options) { option in
+                let selected = option.id == selection.id
+                Button { select(option) } label: {
+                    Text(title(option))
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1).minimumScaleFactor(0.72)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .foregroundStyle(selected ? Theme.onAccent : Theme.secondary)
+                        .background(selected ? Theme.accent : Theme.card, in: Capsule())
                 }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
+        .simultaneousGesture(DragGesture(minimumDistance: 32).onEnded { gesture in
+            let delta = gesture.translation
+            guard abs(delta.width) > abs(delta.height),
+                  let i = options.firstIndex(of: selection) else { return }
+            let next = i + (delta.width < 0 ? 1 : -1)
+            if options.indices.contains(next) { select(options[next]) }
+        })
     }
 }
 
@@ -95,7 +99,7 @@ struct Keypad: View {
                     keyLabel(key)
                         .frame(maxWidth: .infinity)
                         .frame(height: keyHeight)
-                        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
                 .buttonStyle(PressStyle())
                 .disabled(key == .decimal && fractionDigits == 0)
@@ -113,7 +117,7 @@ struct Keypad: View {
         switch key {
         case let .digit(value):
             Text("\(value)")
-                .font(.system(size: 28, weight: .regular))
+                .font(.system(size: 27, weight: .medium, design: .rounded))
                 .foregroundStyle(Theme.text)
         case .decimal:
             Text(".")
@@ -183,10 +187,10 @@ struct EmojiBadge: View {
 
     var body: some View {
         Text(emoji)
-            .font(.system(size: size * 0.46))
+            .font(.system(size: size * 0.52))
             .frame(width: size, height: size)
             .background(color.opacity(0.18), in: Circle())
-            .overlay(Circle().stroke(color.opacity(0.9), lineWidth: 1.5))
+
     }
 }
 

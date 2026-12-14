@@ -10,26 +10,28 @@ private struct Drill: Identifiable {
 
 struct AnalyticsView: View {
     @Environment(AppModel.self) private var model
-    @AppStorage("tapbook.ring") private var showRing = true
+    @AppStorage("tapbook.ring") private var showRing = false
     @AppStorage("mask") private var mask = false
     @State private var angle: Double?
-    @State private var period: AnalyticsPeriod = .month
+    @State private var offset = 0
+    @AppStorage("analyticsPeriod") private var period: AnalyticsPeriod = .month
     @State private var walletID: String?
     @State private var selectedMonth: Int?
     @State private var drill: Drill?
 
     var body: some View {
         let _ = model.revision
-        let snapshot = model.analytics(period: period, walletID: walletID)
+        let snapshot = model.analytics(period: period, walletID: walletID, now: anchor)
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                ScreenHeader(title: "Spending", subtitle: rangeLabel(snapshot.range))
-                Picker("Period", selection: $period) {
-                    ForEach(AnalyticsPeriod.allCases) { Text($0.title).tag($0) }
-                }.pickerStyle(.segmented)
-                walletMenu
+                ScreenHeader(title: "Spending", subtitle: nil)
+                FilterPills(options: AnalyticsPeriod.allCases, selection: period, title: \.title) { choice in
+                    period = choice
+                    offset = 0
+                }
+                periodControl(snapshot)
                 summaryGrid(snapshot)
-                if period == .month, let left = snapshot.budgetLeft, let budget = snapshot.budget, budget > 0 {
+                if offset == 0, period == .month, let left = snapshot.budgetLeft, let budget = snapshot.budget, budget > 0 {
                     dailyLimit(left, end: snapshot.range.end)
                 }
                 if period == .year {
@@ -60,6 +62,28 @@ struct AnalyticsView: View {
         }
     }
 
+    private var anchor: Date {
+        DisplayMetrics.anchor(period: period, offset: offset, day: model.settings.cycleStartDay,
+                              now: Date(), calendar: Calendars.expense())
+    }
+
+    private func periodControl(_ snapshot: AnalyticsSnapshot) -> some View {
+        HStack(spacing: 4) {
+            walletMenu
+            Spacer(minLength: 0)
+            Button { offset -= 1 } label: {
+                Image(systemName: "chevron.left").frame(width: 36, height: 44)
+            }.accessibilityLabel("Previous period")
+            Button { offset = 0 } label: {
+                Text(rangeLabel(snapshot.range)).font(.caption.weight(.semibold))
+                    .multilineTextAlignment(.center).minimumScaleFactor(0.8)
+            }.accessibilityHint("Return to current period")
+            Button { offset += 1 } label: {
+                Image(systemName: "chevron.right").frame(width: 36, height: 44)
+            }.disabled(offset == 0).accessibilityLabel("Next period")
+        }
+    }
+
     private var walletMenu: some View {
         Menu {
             Button("All wallets") { walletID = nil }
@@ -69,7 +93,7 @@ struct AnalyticsView: View {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "wallet.pass")
-                Text(walletTitle)
+                Text(walletTitle).lineLimit(1).minimumScaleFactor(0.75)
                 Image(systemName: "chevron.down")
                     .font(.caption.weight(.bold))
             }
@@ -103,7 +127,7 @@ struct AnalyticsView: View {
 
     private func summaryGrid(_ snapshot: AnalyticsSnapshot) -> some View {
         let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
-        let spentTitle = period == .year ? "Spent this year" : (period == .month ? "Spent this month" : "Spent this week")
+        let spentTitle = offset != 0 ? "Net spent" : period == .year ? "Spent this year" : (period == .month ? "Spent this month" : "Spent this week")
         return VStack(alignment: .leading, spacing: 12) {
             LazyVGrid(columns: columns, spacing: 10) {
                 summaryCard(title: spentTitle, value: money(snapshot.spent), detail: nil, progress: nil, over: false)
@@ -111,7 +135,7 @@ struct AnalyticsView: View {
                     if snapshot.budget == nil {
                         Button { model.showingSettings = true } label: {
                             Label("Set budget", systemImage: "plus.circle").font(.headline)
-                                .frame(maxWidth: .infinity, minHeight: 88).tapbookCard()
+                                .frame(maxWidth: .infinity, minHeight: 58).tapbookCard()
                         }
                     } else { budgetCard(snapshot) }
                 } else if period == .year, let budget = snapshot.budget, budget > 0 {
@@ -133,17 +157,8 @@ struct AnalyticsView: View {
                     )
                 }
             }
-            paceLine(snapshot)
-            comparisonCard(snapshot)
-            if period == .year {
-                summaryCard(
-                    title: "Year-end projection",
-                    value: money(snapshot.projected),
-                    detail: nil,
-                    progress: nil,
-                    over: false
-                )
-            }
+            if offset == 0 && period != .week { paceLine(snapshot) }
+            if (snapshot.previousSpent ?? 0) > 0 { comparisonCard(snapshot) }
         }
     }
 
@@ -161,7 +176,7 @@ struct AnalyticsView: View {
 
     private func paceLine(_ snapshot: AnalyticsSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("On pace for \(money(snapshot.projected))")
+            Text("On pace for \(money(MoneyMath.round(snapshot.projected, scale: 0)))")
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(Theme.pace)
             Text("\(money(snapshot.dailyAverage))/day average")
@@ -176,32 +191,14 @@ struct AnalyticsView: View {
         let previous = snapshot.previousSpent ?? 0
         switch Analytics.compare(current: snapshot.spent, previous: previous) {
         case .noEarlierSpending:
-            VStack(alignment: .leading, spacing: 4) {
-                Text(snapshot.comparisonTitle)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(Theme.secondary)
-                Text(emptyComparison)
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(Theme.text)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .tapbookCard()
+            EmptyView()
         case let .changed(delta, percent):
-            summaryCard(
-                title: snapshot.comparisonTitle,
-                value: String(format: "%+.0f%%", percent),
-                detail: "\(money(delta)) · was \(money(previous))",
-                progress: nil,
-                over: delta > 0
-            )
-        }
-    }
-
-    private var emptyComparison: String {
-        switch period {
-        case .week: return "No spending last week"
-        case .month: return "No spending last cycle"
-        case .year: return "No spending last year"
+            HStack {
+                Text(offset == 0 ? snapshot.comparisonTitle : "Vs prior period")
+                Spacer()
+                Text(mask ? "••••" : String(format: "%+.0f%%", percent) + " · " + money(delta))
+                    .foregroundStyle(delta > 0 ? Theme.destructive : Theme.credit)
+            }.font(.subheadline.weight(.medium))
         }
     }
 
@@ -216,7 +213,7 @@ struct AnalyticsView: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Theme.secondary)
             Text(value)
-                .font(.system(size: 28, weight: .bold))
+                .font(.system(size: 24, weight: .bold, design: .rounded))
                 .foregroundStyle(over ? Theme.destructive : Theme.text)
                 .minimumScaleFactor(0.5)
                 .lineLimit(1)
@@ -237,7 +234,7 @@ struct AnalyticsView: View {
                 .frame(height: 6)
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 92, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
         .tapbookCard()
     }
 
@@ -298,8 +295,14 @@ struct AnalyticsView: View {
 
     private func categorySection(_ snapshot: AnalyticsSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("By category")
-                .font(.headline)
+            HStack {
+                Text("By category").font(.headline)
+                Spacer()
+                Picker("Category view", selection: $showRing) {
+                    Text("List").tag(false)
+                    Text("Chart").tag(true)
+                }.pickerStyle(.segmented).frame(maxWidth: 146)
+            }
             if snapshot.categories.isEmpty {
                 Text("No expenses in this period.")
                     .font(.subheadline)
@@ -363,11 +366,10 @@ struct AnalyticsView: View {
                 Spacer()
                 Text(money(row.net))
                     .foregroundStyle(row.net < 0 ? Theme.credit : Theme.text)
-                Text(percent)
-                    .foregroundStyle(Theme.tertiary)
-                    .frame(width: 44, alignment: .trailing)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(Theme.secondary)
             }
             .font(.system(size: 15, weight: .semibold))
+            HStack(spacing: 8) {
             GeometryReader { proxy in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Theme.line)
@@ -376,9 +378,11 @@ struct AnalyticsView: View {
                         .frame(width: max(4, proxy.size.width * min(max(row.share, 0), 1)))
                 }
             }
-            .frame(height: 6)
+            .frame(height: 5)
+            Text(percent).font(.caption.monospacedDigit()).foregroundStyle(Theme.secondary).frame(width: 42, alignment: .trailing)
+            }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 5)
     }
 
     private func money(_ amount: Decimal) -> String {
@@ -388,7 +392,7 @@ struct AnalyticsView: View {
     private func rangeLabel(_ range: DateRange) -> String {
         let start = range.start.formatted(.dateTime.day().month(.abbreviated))
         let end = range.end.addingTimeInterval(-1).formatted(.dateTime.day().month(.abbreviated))
-        return "\(start) – \(end)"
+        return "\(start) – \(end) " + range.end.addingTimeInterval(-1).formatted(.dateTime.year())
     }
 }
 

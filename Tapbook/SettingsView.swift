@@ -19,8 +19,9 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @AppStorage("tapbook.appearance") private var appearanceMode = "system"
-    @AppStorage("tapbook.calc") private var calculator = true
-    @AppStorage("tapbook.ring") private var showRing = true
+    @AppStorage("historyWalletLabels") private var walletLabels = true
+    @AppStorage("tapbook.calc") private var calculator = false
+    @AppStorage("tapbook.ring") private var showRing = false
     @State private var budgetText = ""
     @State private var importing = false
     @State private var pendingURL: URL?
@@ -54,10 +55,11 @@ struct SettingsView: View {
                     }
                 }
                 Section {
+                    Toggle(isOn: $walletLabels) { Label("Wallet labels in History", systemImage: "wallet.pass") }
                     Toggle(isOn: $calculator) { Label("Calculator row", systemImage: "plus.forwardslash.minus") }
                     Toggle(isOn: $showRing) { Label("Category chart", systemImage: "chart.pie") }
                 } header: {
-                    Text("Tap & Analytics")
+                    Text("Display & entry")
                 } footer: {
                     Text("Touch and hold an entry in History to favourite it or repeat it. Tap the star on Tap to reuse favourites. Changes are saved only when you press Save.")
                 }
@@ -128,7 +130,7 @@ struct SettingsView: View {
                         .textCase(nil)
                     }
                 } footer: {
-                    Text("Tap a category to edit, drag to reorder. This order is the chip order on Tap. Shortcuts shows these names in Log Expense. Open Tapbook once after you rename or add one so the picker updates.")
+                    Text("Tap to edit an emoji or colour. Drag to change the order on Tap. Open Tapbook after changes to refresh Shortcuts.")
                 }
                 Section("Quick launch") {
                     QuickLaunchSection()
