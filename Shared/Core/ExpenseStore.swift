@@ -418,21 +418,22 @@ final class ExpenseStore {
 
     func replace(with archive: TapbookArchive) throws {
         try Self.validate(archive)
+        let upgraded = try ArchiveCoding.upgrade(archive)
         try sync {
             try inTransaction {
                 try db.execute("DELETE FROM transactions")
                 try db.execute("DELETE FROM wallets")
                 try db.execute("DELETE FROM categories")
-                for wallet in archive.wallets {
+                for wallet in upgraded.wallets {
                     try insertWalletUnlocked(wallet)
                 }
-                for category in archive.categories {
+                for category in upgraded.categories {
                     try insertCategoryUnlocked(category)
                 }
-                for transaction in archive.transactions {
+                for transaction in upgraded.transactions {
                     try insertTransactionUnlocked(transaction)
                 }
-                try saveSettingsUnlocked(archive.settings.normalized())
+                try saveSettingsUnlocked(upgraded.settings.normalized())
                 if walletsUnlocked(includeArchived: true).isEmpty {
                     try seedUnlocked()
                 }
@@ -442,9 +443,10 @@ final class ExpenseStore {
     }
 
     static func validate(_ archive: TapbookArchive) throws {
-        guard archive.format == TapbookArchive.formatName, archive.version == TapbookArchive.currentVersion else {
-            throw StoreError.archive("Tapbook can't restore this backup.")
+        guard archive.format == TapbookArchive.formatName else {
+            throw StoreError.archive("This file is not a Tapbook backup.")
         }
+        try TapbookArchive.checkRestorable(version: archive.version)
         let walletIDs = archive.wallets.map(\.id)
         let categoryIDs = archive.categories.map(\.id)
         if Set(walletIDs).count != walletIDs.count || Set(categoryIDs).count != categoryIDs.count {
@@ -509,17 +511,41 @@ final class ExpenseStore {
         }
     }
 
+    static let schemaVersionCurrent = 2
+
     private func migrate() throws {
-        let version = try tableExists("meta") ? schemaVersionUnlocked() : 0
-        if version < 1 {
-            for sql in Self.migration1Statements {
-                try db.execute(sql)
+        guard try storedSchemaVersion() < Self.schemaVersionCurrent else { return }
+        // One transaction for every step and the version stamp, so a launch that is killed
+        // part way leaves the database exactly as it was before.
+        try inTransaction {
+            // Read again inside the lock: the widget or the Shortcut may have upgraded it first.
+            let version = try storedSchemaVersion()
+            if version < 1 {
+                for sql in Self.migration1Statements {
+                    try db.execute(sql)
+                }
+            }
+            // A 2.x build could stop after adding the column and before saving the version.
+            // Skip the column when it is already there so those stores open again.
+            if version < 2, try !columnExists("source", in: "transactions") {
+                try db.execute("ALTER TABLE transactions ADD COLUMN source TEXT NOT NULL DEFAULT 'app'")
+            }
+            if version < Self.schemaVersionCurrent {
+                try setMeta("schema_version", String(Self.schemaVersionCurrent))
             }
         }
-        if version < 2 {
-            try db.execute("ALTER TABLE transactions ADD COLUMN source TEXT NOT NULL DEFAULT 'app'")
-        }
-        try setMeta("schema_version", "2")
+    }
+
+    private func storedSchemaVersion() throws -> Int {
+        try tableExists("meta") ? schemaVersionUnlocked() : 0
+    }
+
+    private func columnExists(_ column: String, in table: String) throws -> Bool {
+        let rows = try db.query(
+            "SELECT 1 AS n FROM pragma_table_info(?) WHERE name = ?",
+            [.text(table), .text(column)]
+        )
+        return !rows.isEmpty
     }
 
     private func seedUnlocked() throws {

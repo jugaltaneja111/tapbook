@@ -7,7 +7,7 @@ The log screen is the home screen: a wallet pill, a large amount, category chips
 ## Download the app
 
 1. Open the [Releases page](https://github.com/jugaltaneja111/tapbook/releases).
-2. Open the latest release, named **TapBook 2.0**.
+2. Open the latest release at the top of the list. It is named **TapBook** followed by the version number.
 3. Under **Assets**, download **Tapbook.ipa**.
 
 That file is not signed with a paid Apple certificate. [Sideloadly](https://sideloadly.io), Feather, ESign, or Flarestore signs it when you install it. You do not need a paid Apple Developer account for Sideloadly.
@@ -51,7 +51,7 @@ Open the **Log** tab. It is the middle tab and the one Tapbook opens on.
 1. Tap a wallet. Tapbook remembers the last one.
 2. Type the amount on the keypad. The symbol follows the currency in Settings. The default is Indian rupees (₹).
 3. Tap a category.
-4. Add a note if you want one.
+4. Add a note if you want one. It is optional for every category.
 5. Turn on **Credit** for a refund or money coming in. Credits are green and are subtracted from the day’s net, the cycle spend, and the budget.
 6. Leave the date on **Today**, or choose **Yesterday** or **Pick Date**.
 7. Tap **Save**.
@@ -77,11 +77,11 @@ Analytics has Week, Month, and Year, plus the wallet filter.
 
 Export CSV from Settings for this cycle, last cycle, this year, all time, or a custom range. The file has a wallet column. Share it with the iOS share sheet.
 
-**Back up to a file** writes a `.tapbook` JSON archive of wallets, categories, expenses, and settings. Save it in Files or iCloud Drive. **Restore from a file** replaces what is on the phone after you confirm. A file that is not a Tapbook backup is refused and the current expenses stay.
+**Back up to a file** writes a `.tapbook` JSON archive of wallets, categories, expenses, and settings. Save it in Files or iCloud Drive. **Restore from a file** replaces what is on the phone after you confirm. A file that is not a Tapbook backup, or one made by a newer version of Tapbook, is refused and the current expenses stay. Backups made by earlier versions still restore.
 
 ## Log from Shortcuts
 
-Open Tapbook once after installing. Choose **Tapbook → Log Expense** in Shortcuts. Leave Amount, Category, Wallet and Note empty. Tapbook asks for the amount, category, payment wallet when needed and note. Other requires a note. Cancel stops the save. A fixed wallet overrides the prompt.
+Open Tapbook once after installing. Choose **Tapbook → Log Expense** in Shortcuts. Leave Amount, Category, Wallet and Note empty. Tapbook asks for the amount, category, payment wallet when needed and a note, which you can leave blank for any category. Cancel stops the save. If the same expense arrives twice within a few seconds for the same date, the second one is not saved and Shortcuts says so. A fixed wallet overrides the prompt.
 
 Settings → **Export CSV** and **Back up to a file** open the iOS share sheet. **Restore from a file** replaces the data on the phone after you confirm.
 
@@ -118,7 +118,7 @@ Settings → About shows whether the app and widget are sharing a folder, a keyc
 
 The Xcode project is generated from `project.yml` with [XcodeGen](https://github.com/yonaskolb/XcodeGen). It is not committed. The app target is iOS 17 and embeds a WidgetKit extension. Shared Swift lives in `Shared/Core`: SQLite, wallets, the salary-day calendar, analytics, CSV, the `.tapbook` archive, and the App Group / keychain discovery. The Mac unit-test bundle runs that code without a simulator.
 
-GitHub Actions (`.github/workflows/build-ipa.yml`) runs on a Mac for pushes to `main`, pull requests, and manual runs. It runs the tests, builds Release with `CODE_SIGNING_ALLOWED=NO`, strips the Shortcuts files that are pinned to `app.tapbook.ios`, ad-hoc signs the widget and the app with `Shared/Tapbook.entitlements`, checks the App Group, keychain, Siri entitlement, iOS 17, and the Log Expense intent, then zips `Payload/` into `Tapbook.ipa`. The ad-hoc signature is not an Apple Developer signature. It only keeps the entitlements visible so a signer that supports App Groups can register `group.app.tapbook.shared`. Sideloadly replaces the signature. The first successful main build creates the v2.0 release and preserves prior releases.
+GitHub Actions (`.github/workflows/build-ipa.yml`) runs on a Mac for pushes to `main`, pull requests, and manual runs. It runs the tests, builds Release with `CODE_SIGNING_ALLOWED=NO`, strips the Shortcuts files that are pinned to `app.tapbook.ios`, ad-hoc signs the widget and the app with `Shared/Tapbook.entitlements`, checks the App Group, keychain, Siri entitlement, iOS 17, and the Log Expense intent, then zips `Payload/` into `Tapbook.ipa`. The ad-hoc signature is not an Apple Developer signature. It only keeps the entitlements visible so a signer that supports App Groups can register `group.app.tapbook.shared`. Sideloadly replaces the signature. A successful main build reads `MARKETING_VERSION` from `project.yml` and publishes a release tagged `v` plus that version, with the notes in `.github/release-notes.md`. If that release already exists, nothing new is published, so raise the version (and update the notes) to release. Earlier releases are kept.
 
 On a Mac:
 

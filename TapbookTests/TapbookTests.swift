@@ -421,6 +421,33 @@ final class TapbookTests: XCTestCase {
         XCTAssertEqual(reopened.wallets(includeArchived: true).count, 1)
     }
 
+    func testMigrationOpensAStoreThatStoppedAfterAddingTheSourceColumn() throws {
+        // A launch killed between adding the column and saving the version left this state.
+        let directory = scratch()
+        try ExpenseStore.makeVersion1Database(at: directory)
+        let connection = try SQLiteConnection(path: directory.appendingPathComponent("tapbook.sqlite").path)
+        try connection.execute("ALTER TABLE transactions ADD COLUMN source TEXT NOT NULL DEFAULT 'app'")
+        connection.close()
+
+        let store = try ExpenseStore(directory: directory)
+        XCTAssertEqual(store.schemaVersion(), 2)
+        let saved = try store.addTransaction(sample(amount: 12, note: "Tea", date: date(2025, 3, 5), source: TransactionSource.siri))
+        XCTAssertEqual(store.transaction(id: saved.id)?.source, TransactionSource.siri)
+        let reopened = try ExpenseStore(directory: directory)
+        XCTAssertEqual(reopened.schemaVersion(), 2)
+        XCTAssertEqual(reopened.transactions(range: nil, walletID: nil, categoryID: nil, search: nil).count, 1)
+    }
+
+    func testFreshAndUpgradedStoresReachTheCurrentSchemaVersion() throws {
+        let fresh = scratch()
+        XCTAssertEqual(try ExpenseStore(directory: fresh).schemaVersion(), ExpenseStore.schemaVersionCurrent)
+        XCTAssertEqual(try ExpenseStore(directory: fresh).schemaVersion(), ExpenseStore.schemaVersionCurrent)
+
+        let legacy = scratch()
+        try ExpenseStore.makeVersion1Database(at: legacy)
+        XCTAssertEqual(try ExpenseStore(directory: legacy, seedIfEmpty: false).schemaVersion(), ExpenseStore.schemaVersionCurrent)
+    }
+
     func testCSVEscapingRangesAndWalletColumn() throws {
         XCTAssertEqual(CSVExporter.escape("plain"), "plain")
         XCTAssertEqual(CSVExporter.escape("hello, \"world\"\nnext"), "\"hello, \"\"world\"\"\nnext\"")
@@ -558,6 +585,72 @@ final class TapbookTests: XCTestCase {
         XCTAssertThrowsError(try ArchiveCoding.decode(Data("{\"format\":\"other\",\"version\":1}".utf8)))
     }
 
+    func testBackupsFromThisAndEarlierFormatsRestoreAndNewerOnesAreRefusedClearly() throws {
+        // A backup written in format 1. Keep this text as it is: if a later format change
+        // stops it restoring, this test fails before any real backup is lost.
+        let version1 = """
+        {
+          "format" : "tapbook",
+          "version" : 1,
+          "exportedAt" : "2025-07-03T12:00:00Z",
+          "settings" : {
+            "currencyCode" : "INR",
+            "monthlyBudget" : "20000",
+            "cycleStartDay" : 1,
+            "budgetScope" : "overall",
+            "lastWalletID" : "cash",
+            "updatedAt" : "2025-07-01T12:00:00Z"
+          },
+          "wallets" : [
+            { "id" : "cash", "name" : "Cash", "emoji" : "💵", "colorHex" : "34C759", "sortOrder" : 0,
+              "isArchived" : false, "isDefault" : true, "createdAt" : "2025-01-01T00:00:00Z" }
+          ],
+          "categories" : [
+            { "id" : "food", "name" : "Food", "emoji" : "🍔", "colorHex" : "FF5A36", "sortOrder" : 0,
+              "createdAt" : "2025-01-01T00:00:00Z" }
+          ],
+          "transactions" : [
+            { "id" : "t1", "walletID" : "cash", "categoryID" : "food", "amount" : "120.50", "isCredit" : false,
+              "note" : "Lunch", "occurredAt" : "2025-07-02T13:00:00Z", "createdAt" : "2025-07-02T13:00:00Z",
+              "updatedAt" : "2025-07-02T13:00:00Z" }
+          ]
+        }
+        """
+        for version in TapbookArchive.oldestRestorableVersion...TapbookArchive.currentVersion {
+            XCTAssertNoThrow(try TapbookArchive.checkRestorable(version: version))
+        }
+        let decoded = try ArchiveCoding.decode(Data(version1.utf8))
+        XCTAssertEqual(decoded.version, TapbookArchive.currentVersion)
+        XCTAssertEqual(decoded.transactions.first?.amount, DecimalCoding.decode("120.50") ?? -1)
+        XCTAssertEqual(decoded.transactions.first?.source, TransactionSource.app)
+        let store = try makeStore()
+        try store.replace(with: decoded)
+        XCTAssertEqual(store.transaction(id: "t1")?.note, "Lunch")
+        XCTAssertEqual(store.settings().monthlyBudget, 20000)
+
+        // A newer backup is refused with a message that says why, and nothing is replaced.
+        let newer = version1.replacingOccurrences(of: "\"version\" : 1", with: "\"version\" : \(TapbookArchive.currentVersion + 1)")
+        XCTAssertThrowsError(try ArchiveCoding.decode(Data(newer.utf8))) { error in
+            XCTAssertTrue(error.localizedDescription.contains("newer version of Tapbook"), error.localizedDescription)
+        }
+        // A newer backup with fields this build has never seen still gets the same message.
+        let unknownShape = "{\"format\":\"tapbook\",\"version\":\(TapbookArchive.currentVersion + 1),\"entries\":[]}"
+        XCTAssertThrowsError(try ArchiveCoding.decode(Data(unknownShape.utf8))) { error in
+            XCTAssertTrue(error.localizedDescription.contains("newer version of Tapbook"), error.localizedDescription)
+        }
+        let older = version1.replacingOccurrences(of: "\"version\" : 1", with: "\"version\" : 0")
+        XCTAssertThrowsError(try ArchiveCoding.decode(Data(older.utf8))) { error in
+            XCTAssertTrue(error.localizedDescription.contains("old format"), error.localizedDescription)
+        }
+        var future = decoded
+        future.version = TapbookArchive.currentVersion + 1
+        XCTAssertThrowsError(try store.replace(with: future))
+        XCTAssertEqual(store.transaction(id: "t1")?.note, "Lunch")
+        XCTAssertThrowsError(try ArchiveCoding.decode(Data("not json".utf8))) { error in
+            XCTAssertEqual(error.localizedDescription, "Tapbook couldn't read that backup.")
+        }
+    }
+
     func testProvisionParsingKeychainCandidatesAndStorageFallback() throws {
         let xml = """
         <?xml version="1.0" encoding="UTF-8"?>
@@ -690,19 +783,25 @@ final class TapbookTests: XCTestCase {
             return XCTFail("A bare log link should open the keypad")
         }
 
-        let comma = URL(string: "tapbook://log?amount=150,5&category=food")!
+        let comma = URL(string: "tapbook://log?amount=150,5&category=food&note=tea")!
         guard case let .save(commaDraft) = LogLink.handoff(comma, categories: categories, wallets: wallets) else {
             return XCTFail("A comma amount with a category should save")
         }
         XCTAssertEqual(commaDraft.amount, DecimalCoding.decode("150.5") ?? -1)
         XCTAssertEqual(commaDraft.walletID, "cash")
 
-        let missingNote = URL(string: "tapbook://log?amount=20&category=other")!
-        guard case let .prefill(otherSeed) = LogLink.handoff(missingNote, categories: categories, wallets: wallets) else {
-            return XCTFail("Other without a note should open the keypad")
+        // A note is optional for every category, Other included, so these links save.
+        for link in [
+            "tapbook://log?amount=20&category=other",
+            "tapbook://log?amount=20&category=food",
+            "tapbook://log?amount=20&category=food&note=%20%20",
+        ] {
+            guard case let .save(noNote) = LogLink.handoff(URL(string: link)!, categories: categories, wallets: wallets) else {
+                return XCTFail("A link without a note should save: \(link)")
+            }
+            XCTAssertEqual(noNote.amount, 20)
+            XCTAssertEqual(noNote.note, "")
         }
-        XCTAssertEqual(otherSeed.category, "Other")
-        XCTAssertEqual(otherSeed.hint, "Add a short note for Other.")
 
         let unknown = URL(string: "tapbook://log?amount=20&category=Rent")!
         guard case let .prefill(unknownSeed) = LogLink.handoff(unknown, categories: categories, wallets: wallets) else {
@@ -738,7 +837,7 @@ final class TapbookTests: XCTestCase {
         XCTAssertNil(LogLink.matchCategory("Caz", in: [cat, car]))
 
         let health = categories.first { $0.name == "Health" }!
-        let url = URL(string: "tapbook://log?amount=40&category=Healt")!
+        let url = URL(string: "tapbook://log?amount=40&category=Healt&note=Checkup")!
         guard case let .save(draft) = LogLink.handoff(url, categories: categories, wallets: [
             Wallet(id: "cash", name: "Cash", emoji: "💵", colorHex: "34C759", sortOrder: 0, isArchived: false, isDefault: true, budgetAmount: nil, createdAt: Date(timeIntervalSince1970: 0))
         ]) else {
@@ -793,27 +892,27 @@ final class TapbookTests: XCTestCase {
     func testShortcutNoteAndWalletValidation() throws {
         let store = try makeStore()
         let now = Date()
-        try ExpenseLogger.commit(amount: 25, categoryID: SeedID.food, note: "  ", now: now, store: store)
         try ExpenseLogger.commit(amount: 25, categoryID: SeedID.food, note: "  tea  ", now: now, store: store)
-        XCTAssertThrowsError(try ExpenseLogger.commit(amount: 25, categoryID: SeedID.food, walletID: "missing", store: store))
-        XCTAssertThrowsError(try ExpenseLogger.commit(amount: 25, categoryID: "missing", store: store))
+        XCTAssertThrowsError(try ExpenseLogger.commit(amount: 25, categoryID: SeedID.food, walletID: "missing", note: "tea", store: store))
+        XCTAssertThrowsError(try ExpenseLogger.commit(amount: 25, categoryID: "missing", note: "tea", store: store))
         let rows = store.transactions(range: nil, walletID: nil, categoryID: nil, search: nil)
-        XCTAssertEqual(rows.count, 2)
-        XCTAssertTrue(rows.contains { $0.note == "tea" })
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows.first?.note, "tea")
     }
 
-    func testIntentSaveWritesOnceUsesTheDefaultWalletAndRequiresANoteForOther() throws {
+    func testIntentSaveWritesOnceUsesTheDefaultWalletAndAllowsABlankNoteForEveryCategory() throws {
         let store = try makeStore()
         let now = Date(timeIntervalSince1970: 1_700_000_000)
         let when = Date(timeIntervalSince1970: 1_699_000_000)
-        let message = try ExpenseLogger.commit(
+        let first = try ExpenseLogger.commit(
             amount: 150,
             categoryID: SeedID.food,
             note: "Lunch",
-            occurredAt: when,
             now: now,
             store: store
         )
+        XCTAssertTrue(first.saved)
+        let message = first.message
         XCTAssertEqual(message, "Saved \(MoneyFormat.currency(150, code: "INR", locale: Locale(identifier: "en_IN"))) · Food")
         XCTAssertTrue(message.contains("150"))
         XCTAssertTrue(message.contains("· Food"))
@@ -822,8 +921,9 @@ final class TapbookTests: XCTestCase {
         XCTAssertEqual(rows[0].walletID, SeedID.cash)
         XCTAssertEqual(rows[0].note, "Lunch")
         XCTAssertEqual(rows[0].source, TransactionSource.siri)
-        XCTAssertEqual(rows[0].occurredAt.timeIntervalSince1970, when.timeIntervalSince1970, accuracy: 1)
+        XCTAssertEqual(rows[0].occurredAt.timeIntervalSince1970, now.timeIntervalSince1970, accuracy: 1)
 
+        // The same save a second later is not written and does not claim to be saved.
         let duplicate = try ExpenseLogger.commit(
             amount: 150,
             categoryID: SeedID.food,
@@ -831,22 +931,46 @@ final class TapbookTests: XCTestCase {
             now: now.addingTimeInterval(1),
             store: store
         )
-        XCTAssertEqual(duplicate, message)
+        XCTAssertFalse(duplicate.saved)
+        XCTAssertFalse(duplicate.message.hasPrefix("Saved"))
+        XCTAssertTrue(duplicate.message.contains("wasn’t added again"))
         XCTAssertEqual(store.transactions(range: nil, walletID: nil, categoryID: nil, search: nil).count, 1)
 
-        _ = try ExpenseLogger.commit(
+        // The same expense for another date is a different entry and is saved.
+        let backdated = try ExpenseLogger.commit(
             amount: 150,
             categoryID: SeedID.food,
             note: "Lunch",
-            now: now.addingTimeInterval(6),
+            occurredAt: when,
+            now: now.addingTimeInterval(2),
             store: store
         )
-        XCTAssertEqual(store.transactions(range: nil, walletID: nil, categoryID: nil, search: nil).count, 2)
+        XCTAssertTrue(backdated.saved)
+        XCTAssertEqual(backdated.message, message)
+        let backdatedRows = store.transactions(range: nil, walletID: nil, categoryID: nil, search: nil)
+        XCTAssertEqual(backdatedRows.count, 2)
+        XCTAssertTrue(backdatedRows.contains { abs($0.occurredAt.timeIntervalSince1970 - when.timeIntervalSince1970) < 1 })
 
-        XCTAssertThrowsError(try ExpenseLogger.commit(amount: 0, categoryID: SeedID.food, now: now, store: store))
-        XCTAssertThrowsError(try ExpenseLogger.commit(amount: 20, categoryID: SeedID.other, note: " ", now: now, store: store)) { error in
-            guard case StoreError.invalid = error else { return XCTFail("\(error)") }
+        let later = try ExpenseLogger.commit(
+            amount: 150,
+            categoryID: SeedID.food,
+            note: "Lunch",
+            now: now.addingTimeInterval(8),
+            store: store
+        )
+        XCTAssertTrue(later.saved)
+        XCTAssertEqual(store.transactions(range: nil, walletID: nil, categoryID: nil, search: nil).count, 3)
+
+        XCTAssertThrowsError(try ExpenseLogger.commit(amount: 0, categoryID: SeedID.food, note: "Lunch", now: now, store: store))
+        // A blank note saves for every category, Other included.
+        for categoryID in [SeedID.other, SeedID.food, SeedID.bills] {
+            let blank = try ExpenseLogger.commit(amount: 20, categoryID: categoryID, note: " ", now: now.addingTimeInterval(9), store: store)
+            XCTAssertTrue(blank.saved)
         }
+        let blankRows = store.transactions(range: nil, walletID: nil, categoryID: nil, search: nil).filter { $0.note.isEmpty }
+        XCTAssertEqual(blankRows.count, 3)
+        let noNote = try ExpenseLogger.commit(amount: 21, categoryID: SeedID.other, now: now.addingTimeInterval(9), store: store)
+        XCTAssertTrue(noNote.saved)
         let other = try ExpenseLogger.commit(
             amount: 20,
             categoryID: SeedID.other,
@@ -855,7 +979,8 @@ final class TapbookTests: XCTestCase {
             now: now.addingTimeInterval(10),
             store: store
         )
-        XCTAssertTrue(other.contains("· Other"))
+        XCTAssertTrue(other.saved)
+        XCTAssertTrue(other.message.contains("· Other"))
         rows = store.transactions(range: nil, walletID: SeedID.bank, categoryID: nil, search: nil)
         XCTAssertEqual(rows.count, 1)
         XCTAssertEqual(rows[0].categoryID, SeedID.other)
