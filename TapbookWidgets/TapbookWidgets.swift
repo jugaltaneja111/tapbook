@@ -182,10 +182,10 @@ struct TapbookBudgetWidget: Widget {
 struct TapbookWidgets: WidgetBundle {
     var body: some Widget {
         TapbookBudgetWidget()
-        ActionWidget(mode: .quick)
-        ActionWidget(mode: .today)
-        ActionWidget(mode: .pace)
-        ActionWidget(mode: .favourites)
+        QuickEntryWidget()
+        TodayEntryWidget()
+        PaceEntryWidget()
+        FavouritesEntryWidget()
     }
 }
 
@@ -224,16 +224,32 @@ private enum ShortcutWidgetMode: String {
     }
 }
 
-private struct ActionWidget: Widget {
-    let mode: ShortcutWidgetMode
-    var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "Tapbook." + mode.rawValue, provider: BudgetProvider()) { entry in
+private extension ShortcutWidgetMode {
+    @MainActor var configuration: some WidgetConfiguration {
+        let mode = self
+        return StaticConfiguration(kind: "Tapbook." + mode.rawValue, provider: BudgetProvider()) { entry in
             ActionWidgetView(mode: mode, entry: entry)
         }
         .configurationDisplayName(Text(mode.title))
         .description(Text(mode == .favourites ? "Choose a saved favourite to review." : "Tap to open expense entry."))
         .supportedFamilies([.systemSmall, .accessoryRectangular, .accessoryCircular])
     }
+}
+
+private struct QuickEntryWidget: Widget {
+    var body: some WidgetConfiguration { ShortcutWidgetMode.quick.configuration }
+}
+
+private struct TodayEntryWidget: Widget {
+    var body: some WidgetConfiguration { ShortcutWidgetMode.today.configuration }
+}
+
+private struct PaceEntryWidget: Widget {
+    var body: some WidgetConfiguration { ShortcutWidgetMode.pace.configuration }
+}
+
+private struct FavouritesEntryWidget: Widget {
+    var body: some WidgetConfiguration { ShortcutWidgetMode.favourites.configuration }
 }
 
 private struct ActionWidgetView: View {
