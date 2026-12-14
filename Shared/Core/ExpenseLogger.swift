@@ -1,7 +1,35 @@
 import Foundation
 
+/// Every entry needs a short note, whatever its category. The Log screen, the edit screen,
+/// log links and the Shortcut all check notes here, so the rule never depends on a category's name.
+enum NoteRule {
+    static let missingMessage = "Add a short note, like “Lunch” or “Auto to office”."
+
+    static func cleaned(_ note: String?) -> String {
+        (note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func isSatisfied(_ note: String?) -> Bool {
+        !cleaned(note).isEmpty
+    }
+
+    /// Returns the trimmed note, or throws when it is empty.
+    static func require(_ note: String?) throws -> String {
+        let text = cleaned(note)
+        guard !text.isEmpty else { throw StoreError.invalid(missingMessage) }
+        return text
+    }
+}
+
 enum ExpenseLogger {
-    /// Writes one expense into the shared store. A second identical save within a few seconds is ignored.
+    struct Outcome: Equatable {
+        /// False when the same save arrived a moment earlier and nothing new was written.
+        var saved: Bool
+        var message: String
+    }
+
+    /// Writes one expense into the shared store. A second identical save within a few seconds,
+    /// for the same date, is not written again, and the outcome says so.
     @discardableResult
     static func commit(
         amount: Double,
@@ -11,7 +39,7 @@ enum ExpenseLogger {
         occurredAt: Date? = nil,
         now: Date = Date(),
         store: ExpenseStore
-    ) throws -> String {
+    ) throws -> Outcome {
         let settings = store.settings()
         let scale = MoneyFormat.fractionDigits(for: settings.currencyCode)
         let decimal = MoneyMath.decimal(from: amount, scale: scale)
@@ -21,10 +49,7 @@ enum ExpenseLogger {
         guard let category = store.categories().first(where: { $0.id == categoryID }) else {
             throw StoreError.invalid("That category is no longer in Tapbook.")
         }
-        let cleaned = (note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if category.name.compare("Other", options: .caseInsensitive) == .orderedSame && cleaned.isEmpty {
-            throw StoreError.invalid("Add a short note for Other.")
-        }
+        let cleaned = try NoteRule.require(note)
         guard let resolvedWallet = walletID ?? store.activeWalletID() else {
             throw StoreError.invalid("Add a wallet in Tapbook first.")
         }
@@ -32,10 +57,13 @@ enum ExpenseLogger {
             throw StoreError.invalid("Choose a wallet.")
         }
         let when = occurredAt ?? now
-        let message = dialog(amount: decimal, name: category.name, currencyCode: settings.currencyCode)
-        let key = [DecimalCoding.encode(decimal), categoryID, resolvedWallet, cleaned].joined(separator: "|")
+        let formatted = MoneyFormat.currency(decimal, code: settings.currencyCode, locale: Locale(identifier: "en_IN"))
+        // The date the Shortcut asked for is part of the key, so the same amount logged for two
+        // different days is saved twice. An empty date means "now" and keeps catching repeats.
+        let dateKey = occurredAt.map { String(Int64($0.timeIntervalSince1970.rounded())) } ?? "now"
+        let key = [DecimalCoding.encode(decimal), categoryID, resolvedWallet, cleaned, dateKey].joined(separator: "|")
         guard ExpenseSaveGuard.accept(key: key, now: now, directory: store.directory) else {
-            return message
+            return Outcome(saved: false, message: duplicateMessage(formatted: formatted, name: category.name))
         }
         let draft = TransactionDraft(
             walletID: resolvedWallet,
@@ -48,12 +76,11 @@ enum ExpenseLogger {
         )
         _ = try store.addTransaction(draft, now: now)
         StoreSync.publish(store.widgetSnapshot(now: now, calendar: Calendars.expense()))
-        return message
+        return Outcome(saved: true, message: "Saved \(formatted) · \(category.name)")
     }
 
-    static func dialog(amount: Decimal, name: String, currencyCode: String) -> String {
-        let formatted = MoneyFormat.currency(amount, code: currencyCode, locale: Locale(identifier: "en_IN"))
-        return "Saved \(formatted) · \(name)"
+    static func duplicateMessage(formatted: String, name: String) -> String {
+        "Tapbook saved \(formatted) · \(name) a moment ago, so this one wasn’t added again."
     }
 }
 

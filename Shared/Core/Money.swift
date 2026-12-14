@@ -202,13 +202,13 @@ enum LogLink {
             prefilled.category = nil
             return .prefill(prefilled)
         }
-        let note = fields.note ?? ""
-        let needsNote = category.name.compare("Other", options: .caseInsensitive) == .orderedSame
+        let note = NoteRule.cleaned(fields.note)
         guard let amount = fields.amount, amount > 0 else {
             return .prefill(seed(from: fields, categoryName: category.name, hint: "Enter an amount."))
         }
-        guard !needsNote || !note.isEmpty else {
-            return .prefill(seed(from: fields, categoryName: category.name, hint: "Add a short note for Other."))
+        // Every category needs a note, so a link without one opens the keypad instead of saving.
+        guard NoteRule.isSatisfied(note) else {
+            return .prefill(seed(from: fields, categoryName: category.name, hint: NoteRule.missingMessage))
         }
         let wallet = matchWallet(fields.wallet, in: wallets) ?? defaultWallet(in: wallets)
         guard let wallet else {

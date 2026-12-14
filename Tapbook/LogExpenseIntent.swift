@@ -131,18 +131,18 @@ struct LogExpenseIntent: AppIntent {
         case .use(let id): walletID = id
         case .unavailable: throw StoreError.invalid("Choose an active wallet in Tapbook.")
         }
-        // A cancelled prompt must stop the action before any write.
-        let supplied = note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let needsNote = resolvedCategory.name.caseInsensitiveCompare("Other") == .orderedSame
-        let noteText: String
-        if supplied.isEmpty {
-            let prompt: IntentDialog = needsNote ? "Add a note for Other" : "Note (optional)"
-            noteText = try await $note.requestValue(prompt)
-        } else {
-            noteText = supplied
+        // Every category needs a note. A cancelled prompt must stop the action before any write.
+        var noteText = NoteRule.cleaned(note)
+        if noteText.isEmpty {
+            let answer: String = try await $note.requestValue(IntentDialog("Add a note"))
+            noteText = NoteRule.cleaned(answer)
+        }
+        if noteText.isEmpty {
+            let retry: String = try await $note.requestValue(IntentDialog("A note is needed. What was this for?"))
+            noteText = NoteRule.cleaned(retry)
         }
         try Task.checkCancellation()
-        try ExpenseLogger.commit(
+        let outcome = try ExpenseLogger.commit(
             amount: resolvedAmount,
             categoryID: resolvedCategory.id,
             walletID: walletID,
@@ -150,6 +150,8 @@ struct LogExpenseIntent: AppIntent {
             occurredAt: date,
             store: store
         )
+        // Success finishes silently. A repeat that was not written must not look like a save.
+        guard outcome.saved else { throw StoreError.invalid(outcome.message) }
         WidgetCenter.shared.reloadAllTimelines()
         return .result()
     }
@@ -219,18 +221,18 @@ struct CalculatedExpenseIntent: AppIntent {
         case .use(let id): walletID = id
         case .unavailable: throw StoreError.invalid("Choose an active wallet in Tapbook.")
         }
-        // A cancelled prompt must stop the action before any write.
-        let supplied = note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let needsNote = resolvedCategory.name.caseInsensitiveCompare("Other") == .orderedSame
-        let noteText: String
-        if supplied.isEmpty {
-            let prompt: IntentDialog = needsNote ? "Add a note for Other" : "Note (optional)"
-            noteText = try await $note.requestValue(prompt)
-        } else {
-            noteText = supplied
+        // Every category needs a note. A cancelled prompt must stop the action before any write.
+        var noteText = NoteRule.cleaned(note)
+        if noteText.isEmpty {
+            let answer: String = try await $note.requestValue(IntentDialog("Add a note"))
+            noteText = NoteRule.cleaned(answer)
+        }
+        if noteText.isEmpty {
+            let retry: String = try await $note.requestValue(IntentDialog("A note is needed. What was this for?"))
+            noteText = NoteRule.cleaned(retry)
         }
         try Task.checkCancellation()
-        try ExpenseLogger.commit(
+        let outcome = try ExpenseLogger.commit(
             amount: resolvedAmount,
             categoryID: resolvedCategory.id,
             walletID: walletID,
@@ -238,6 +240,8 @@ struct CalculatedExpenseIntent: AppIntent {
             occurredAt: date,
             store: store
         )
+        // Success finishes silently. A repeat that was not written must not look like a save.
+        guard outcome.saved else { throw StoreError.invalid(outcome.message) }
         WidgetCenter.shared.reloadAllTimelines()
         return .result()
     }

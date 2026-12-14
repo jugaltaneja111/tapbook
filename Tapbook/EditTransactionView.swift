@@ -46,7 +46,7 @@ struct EditTransactionView: View {
                             Text("\(wallet.emoji) \(wallet.name)").tag(wallet.id)
                         }
                     }
-                    TextField("Note", text: $note)
+                    TextField("Note (needed)", text: $note)
                     DatePicker("Date", selection: $occurredAt, displayedComponents: [.date, .hourAndMinute])
                 }
                 if let errorText {
@@ -76,13 +76,18 @@ struct EditTransactionView: View {
             errorText = "Enter an amount greater than zero."
             return
         }
+        // Every category needs a note, including entries saved before notes were required.
+        guard NoteRule.isSatisfied(note) else {
+            errorText = NoteRule.missingMessage
+            return
+        }
         let updated = Transaction(
             id: transactionID,
             walletID: walletID,
             categoryID: categoryID,
             amount: amount,
             isCredit: isCredit,
-            note: note,
+            note: NoteRule.cleaned(note),
             occurredAt: occurredAt,
             createdAt: createdAt,
             updatedAt: Date(),

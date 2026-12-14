@@ -123,7 +123,21 @@ struct TapbookArchive: Equatable {
     var transactions: [Transaction]
 
     static let formatName = "tapbook"
+    /// The format this build writes. When the format changes, raise this and add an upgrade
+    /// step in `ArchiveCoding.upgrade` so backups made by earlier builds still restore.
     static let currentVersion = 1
+    /// The oldest format this build can still read.
+    static let oldestRestorableVersion = 1
+
+    /// Accepts every format from `oldestRestorableVersion` up to `currentVersion`.
+    static func checkRestorable(version: Int) throws {
+        if version > currentVersion {
+            throw StoreError.archive("This backup was made by a newer version of Tapbook. Update Tapbook, then restore it again.")
+        }
+        if version < oldestRestorableVersion {
+            throw StoreError.archive("This backup uses an old format that this version of Tapbook can't restore.")
+        }
+    }
 }
 
 struct WidgetSnapshot: Equatable {
@@ -303,23 +317,51 @@ enum ArchiveCoding {
         return try encoder.encode(CodableArchive(archive))
     }
 
+    /// Reads a backup made by this build or an earlier one and returns it in the current format.
     static func decode(_ data: Data) throws -> TapbookArchive {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        let decoded: CodableArchive
+        // Read the format and version first, so an older or newer backup gets a clear message
+        // instead of failing on a field that moved.
+        guard let header = try? decoder.decode(ArchiveHeader.self, from: data) else {
+            throw StoreError.archive("Tapbook couldn't read that backup.")
+        }
+        guard header.format == TapbookArchive.formatName else {
+            throw StoreError.archive("This file is not a Tapbook backup.")
+        }
+        try TapbookArchive.checkRestorable(version: header.version)
+        let archive: TapbookArchive
         do {
-            decoded = try decoder.decode(CodableArchive.self, from: data)
+            switch header.version {
+            // Add a case here for each earlier format, decoding its own shape.
+            default:
+                archive = try decoder.decode(CodableArchive.self, from: data).model
+            }
         } catch {
             throw StoreError.archive("Tapbook couldn't read that backup.")
         }
-        guard decoded.format == TapbookArchive.formatName else {
-            throw StoreError.archive("This file is not a Tapbook backup.")
-        }
-        guard decoded.version == TapbookArchive.currentVersion else {
-            throw StoreError.archive("This backup was made by a newer version of Tapbook.")
-        }
-        return decoded.model
+        return try upgrade(archive)
     }
+
+    /// Brings an archive from any restorable version up to `TapbookArchive.currentVersion`.
+    static func upgrade(_ archive: TapbookArchive) throws -> TapbookArchive {
+        try TapbookArchive.checkRestorable(version: archive.version)
+        var upgraded = archive
+        while upgraded.version < TapbookArchive.currentVersion {
+            switch upgraded.version {
+            // Add one step per format change, for example:
+            // case 1: upgraded = upgradeFrom1(upgraded); upgraded.version = 2
+            default:
+                upgraded.version += 1
+            }
+        }
+        return upgraded
+    }
+}
+
+private struct ArchiveHeader: Decodable {
+    var format: String
+    var version: Int
 }
 
 private struct CodableArchive: Codable {

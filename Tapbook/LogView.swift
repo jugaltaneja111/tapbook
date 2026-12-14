@@ -210,8 +210,9 @@ struct LogView: View {
         model.categories.first { $0.id == categoryID }
     }
 
-    private var needsNote: Bool {
-        selectedCategory?.name.compare("Other", options: .caseInsensitive) == .orderedSame
+    /// Every category needs a note before the entry can be saved.
+    private var noteMissing: Bool {
+        !NoteRule.isSatisfied(noteText)
     }
 
     private var categoryRow: some View {
@@ -223,7 +224,8 @@ struct LogView: View {
                     Button {
                         categoryID = category.id
                         suggestWallet(for: category.id)
-                        if category.name.compare("Other", options: .caseInsensitive) == .orderedSame && noteText.isEmpty {
+                        // Once the amount is in, move straight on to the note it still needs.
+                        if noteMissing && AmountEntry.decimal(from: amountText) > 0 {
                             noteFocused = true
                         }
                     } label: {
@@ -273,12 +275,12 @@ struct LogView: View {
 
     private var noteRow: some View {
         VStack(alignment: .leading, spacing: 4) {
-            TextField(needsNote ? "What was this?" : "Add note", text: $noteText)
+            TextField("What was this?", text: $noteText)
                 .focused($noteFocused)
                 .font(.system(size: 16))
                 .foregroundStyle(Theme.text)
-            if needsNote && noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text(notePrompt ? "Add a short note for Other." : "Other needs a short note, like “Ironing”.")
+            if noteMissing && (notePrompt || AmountEntry.decimal(from: amountText) > 0) {
+                Text(notePrompt ? NoteRule.missingMessage : "Each entry needs a short note, like “Ironing”.")
                     .font(.caption)
                     .foregroundStyle(notePrompt ? Theme.destructive : Theme.tertiary)
             }
@@ -318,7 +320,7 @@ struct LogView: View {
     private var canSave: Bool {
         let amount = AmountEntry.decimal(from: amountText)
         let note = noteText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return amount > 0 && walletID != nil && categoryID != nil && (!needsNote || !note.isEmpty)
+        return amount > 0 && walletID != nil && categoryID != nil && NoteRule.isSatisfied(note)
     }
 
     private var isToday: Bool {
@@ -610,7 +612,7 @@ struct LogView: View {
     private func save() {
         guard let walletID, let categoryID else { return }
         let note = noteText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if needsNote && note.isEmpty {
+        if !NoteRule.isSatisfied(note) {
             notePrompt = true
             noteFocused = true
             return
