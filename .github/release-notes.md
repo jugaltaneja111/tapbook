@@ -2,11 +2,8 @@ Unsigned iPhone and iPad app. Sideloadly, Feather, ESign, or Flarestore signs it
 
 Download **Tapbook.ipa** from the assets below. Install steps are in the [README](https://github.com/jugaltaneja111/tapbook/blob/main/README.md).
 
-This release fixes deleting on iPad.
+In Settings → Wallets, tap any wallet to edit its name. The pencil marks editable rows. Touch and hold a wallet to drag it into place, or tap Reorder and drag the handles. Tap Done to return to editing.
 
-- On iPad, the "Delete this expense?" box opened under the top tab bar with its buttons cut off, so the expense came back. It now appears in the middle of the screen on iPad and iPhone, with Delete and Cancel.
-- The other confirmations work the same way: deleting a wallet or a category, and replacing everything with a backup.
+The wallet list and editor now use black backgrounds in dark mode. Renaming a wallet keeps its existing transactions and budget.
 
-It also includes the fixes from 2.2.1: optional notes for every category, the safe database upgrade, restoring older backups, and the Shortcut repeat check.
-
-Category limits and entry templates are local to this device and excluded from TapBook backups.
+Wallets now uses the same flat rows as History. Tap the emoji next to the wallet name to open the same keyboard as Categories, or choose Browse icons.
