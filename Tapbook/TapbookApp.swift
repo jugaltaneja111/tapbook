@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import LocalAuthentication
 
 @main
@@ -47,13 +48,17 @@ struct RootView: View {
         @Bindable var model = model
         ZStack {
             Theme.background.ignoresSafeArea()
-            if let loadError = model.loadError, model.activeWallets.isEmpty {
+            if let loadError = model.loadError {
                 VStack(spacing: 12) {
-                    Text("Tapbook")
+                    Text("Storage unavailable")
                         .font(.system(size: 34, weight: .bold))
                     Text(loadError)
                         .multilineTextAlignment(.center)
                         .foregroundStyle(Theme.secondary)
+                    Button("Retry") { model.retry() }
+                    if model.canRecover {
+                        BackupRestoreControls(recovering: true)
+                    }
                 }
                 .padding(24)
             } else {
@@ -68,6 +73,7 @@ struct RootView: View {
                         .tag(AppTab.analytics)
                         .tabItem { Label("Analytics", systemImage: "chart.xyaxis.line") }
                 }
+                .id(model.restoreID)
                 .toolbarBackground(.visible, for: .tabBar)
                 .toolbarBackground(Theme.background, for: .tabBar)
             }

@@ -27,7 +27,7 @@ enum ExpenseLogger {
         now: Date = Date(),
         store: ExpenseStore
     ) throws -> Outcome {
-        let settings = store.settings()
+        let settings = try store.checkedSettings()
         let scale = MoneyFormat.fractionDigits(for: settings.currencyCode)
         let decimal = MoneyMath.decimal(from: amount, scale: scale)
         guard decimal > 0 else {
@@ -49,9 +49,6 @@ enum ExpenseLogger {
         // different days is saved twice. An empty date means "now" and keeps catching repeats.
         let dateKey = occurredAt.map { String(Int64($0.timeIntervalSince1970.rounded())) } ?? "now"
         let key = [DecimalCoding.encode(decimal), categoryID, resolvedWallet, cleaned, dateKey].joined(separator: "|")
-        guard ExpenseSaveGuard.accept(key: key, now: now, directory: store.directory) else {
-            return Outcome(saved: false, message: duplicateMessage(formatted: formatted, name: category.name))
-        }
         let draft = TransactionDraft(
             walletID: resolvedWallet,
             categoryID: categoryID,
@@ -61,41 +58,17 @@ enum ExpenseLogger {
             occurredAt: when,
             source: TransactionSource.siri
         )
-        _ = try store.addTransaction(draft, now: now)
+        do {
+            _ = try store.insertExpense(draft, now: now, shortcutKey: key)
+        } catch ExpenseStore.Duplicate.recent {
+            return Outcome(saved: false, message: duplicateMessage(formatted: formatted, name: category.name))
+        }
         StoreSync.publish(store.widgetSnapshot(now: now, calendar: Calendars.expense()))
         return Outcome(saved: true, message: "Saved \(formatted) · \(category.name)")
     }
 
     static func duplicateMessage(formatted: String, name: String) -> String {
         "Tapbook saved \(formatted) · \(name) a moment ago, so this one wasn’t added again."
-    }
-}
-
-enum ExpenseSaveGuard {
-    private struct Stamp: Codable {
-        var key: String
-        var at: Date
-    }
-
-    static func accept(key: String, now: Date, directory: URL, window: TimeInterval = 4) -> Bool {
-        let url = directory.appendingPathComponent("last-intent-save.json")
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        var previousKey: String?
-        var previousAt: Date?
-        if let data = try? Data(contentsOf: url), let stamp = try? decoder.decode(Stamp.self, from: data) {
-            previousKey = stamp.key
-            previousAt = stamp.at
-        }
-        guard LogSaveDeduper.accept(key: key, now: now, previousKey: previousKey, previousAt: previousAt, window: window) else {
-            return false
-        }
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        if let data = try? encoder.encode(Stamp(key: key, at: now)) {
-            try? data.write(to: url, options: .atomic)
-        }
-        return true
     }
 }
 

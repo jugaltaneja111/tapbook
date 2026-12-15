@@ -160,16 +160,27 @@ enum StoreHub {
         lock.lock()
         defer { lock.unlock() }
         if let sharedStore { return sharedStore }
-        let store = try ExpenseStore(directory: StoreLocation.resolve().directory)
+        let location = StoreLocation.resolve()
+        let store = try StoreContinuity.open(location, local: StoreLocation.sandboxDirectory(), defaults: .standard)
         sharedStore = store
         return store
     }
 
+    static func recover(_ archive: TapbookArchive) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        let location = StoreLocation.resolve()
+        guard sharedStore == nil, !StoreContinuity.exists(location.directory) else {
+            throw StoreError.invalid("This location has an existing database. Retry with the original signing profile.")
+        }
+        try StoreContinuity.install(archive, at: location.directory)
+        UserDefaults.standard.set(location.groupID ?? "local", forKey: StoreContinuity.key)
+    }
+
     static func noteMutation() {
         let callback = onMutation
-        DispatchQueue.main.async {
-            callback?()
-        }
+        if Thread.isMainThread { callback?() }
+        else { DispatchQueue.main.async { callback?() } }
     }
 
     static func resetForTests() {
@@ -177,5 +188,77 @@ enum StoreHub {
         sharedStore = nil
         onMutation = nil
         lock.unlock()
+    }
+}
+
+enum StoreContinuity {
+    static let key = "tapbook.lastStorage.v1"
+
+    static func exists(_ folder: URL) -> Bool {
+        FileManager.default.fileExists(atPath: folder.appendingPathComponent("tapbook.sqlite").path)
+    }
+
+    static func install(_ archive: TapbookArchive, at folder: URL) throws {
+        try ExpenseStore.validate(archive)
+        guard !archive.wallets.isEmpty, !archive.categories.isEmpty else {
+            throw StoreError.archive("This backup has no wallets or categories.")
+        }
+        // Build the new store beside the destination. Never replace an existing file.
+        let fm = FileManager.default
+        let stage = folder.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: stage) }
+        let db = try ExpenseStore(directory: stage, seedIfEmpty: false)
+        try db.replace(with: archive)
+        let file = stage.appendingPathComponent("verified.sqlite")
+        try db.writeStandaloneCopy(to: file)
+        try verify(file, archive: archive)
+        try fm.moveItem(at: file, to: folder.appendingPathComponent("tapbook.sqlite"))
+    }
+
+    private static func verify(_ url: URL, archive: TapbookArchive) throws {
+        let check = try SQLiteConnection(path: url.path, standalone: true)
+        defer { check.close() }
+        let integrity = try check.query("PRAGMA quick_check")
+        guard integrity.first?.text("quick_check") == "ok",
+              try check.query("PRAGMA foreign_key_check").isEmpty else {
+            throw StoreError.sqlite("The recovered database failed verification.")
+        }
+        for (table, count) in [("transactions", archive.transactions.count),
+                               ("wallets", archive.wallets.count), ("categories", archive.categories.count)] {
+            let rows = try check.query("SELECT COUNT(*) AS n FROM \(table)")
+            guard rows.first?.int("n") == Int64(count) else {
+                throw StoreError.sqlite("The recovered record count does not match.")
+            }
+        }
+    }
+
+    static func open(_ location: ResolvedStore, local: URL, defaults: UserDefaults) throws -> ExpenseStore {
+        let current = location.groupID ?? "local"
+        let previous = defaults.string(forKey: key)
+        let target = location.directory
+        let failure = StoreError.sqlite("Previous storage is unavailable or has changed. Retry with the original signing profile or restore a saved file into an empty location.")
+        if let previous, previous != current {
+            guard !exists(target) else { throw failure }
+            let source: URL?
+            if previous == "local" {
+                source = local
+            } else {
+                source = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: previous)?
+                    .appendingPathComponent("Library/Tapbook")
+            }
+            guard let source, exists(source) else { throw failure }
+            let old = try ExpenseStore(directory: source, seedIfEmpty: false)
+            try install(old.checkedArchive(), at: target)
+        } else if previous != nil && !exists(target) {
+            throw failure
+        } else if previous == nil && current != "local" && !exists(target) && exists(local) {
+            let old = try ExpenseStore(directory: local, seedIfEmpty: false)
+            try install(old.checkedArchive(), at: target)
+        }
+        let store = try ExpenseStore(directory: target, seedIfEmpty: !exists(target))
+        let state = try store.checkedLists()
+        guard !state.0.isEmpty, !state.1.isEmpty else { throw failure }
+        defaults.set(current, forKey: key)
+        return store
     }
 }

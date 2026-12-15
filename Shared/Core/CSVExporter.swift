@@ -2,7 +2,7 @@ import Foundation
 
 enum ExportFiles {
     static func write(text: String, name: String, directory: URL? = nil) throws -> URL {
-        try write(data: Data(text.utf8), name: name, directory: directory)
+        try write(data: Data([0xEF, 0xBB, 0xBF]) + Data(text.utf8), name: name, directory: directory)
     }
 
     static func write(data: Data, name: String, directory: URL? = nil) throws -> URL {
@@ -46,7 +46,10 @@ enum CSVExporter {
         return lines.joined(separator: "\n") + "\n"
     }
 
-    static func escape(_ value: String) -> String {
+    static func escape(_ input: String) -> String {
+        let first = input.trimmingCharacters(in: .whitespacesAndNewlines).first
+        let risky = first.map { "=+-@＝＋－＠".contains($0) } ?? false
+        let value = risky ? "'" + input : input
         if value.contains(",") || value.contains("\"") || value.contains("\n") || value.contains("\r") {
             return "\"" + value.replacingOccurrences(of: "\"", with: "\"\"") + "\""
         }

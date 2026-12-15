@@ -198,7 +198,7 @@ struct HistoryView: View {
             }
         } label: {
             Text(walletTitle)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(.footnote, weight: .semibold))
                 .lineLimit(1)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 10)
@@ -228,7 +228,7 @@ struct HistoryView: View {
             EmojiBadge(emoji: category?.emoji ?? "•", color: Color(hex: category?.colorHex ?? "8E8E93"), size: 44)
             VStack(alignment: .leading, spacing: 2) {
                 Text((favourites.contains(transaction.id) ? "★ " : "") + (category?.name ?? "Expense"))
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(.subheadline, weight: .semibold))
                     .foregroundStyle(Theme.text)
                 let metadata = [transaction.note, showWallet ? wallet?.name ?? "" : ""].filter { !$0.isEmpty }
                 if !metadata.isEmpty {

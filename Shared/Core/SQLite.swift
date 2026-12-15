@@ -16,9 +16,9 @@ enum SQLiteError: Error, Equatable, LocalizedError {
 final class SQLiteConnection {
     private var handle: OpaquePointer?
 
-    init(path: String) throws {
+    init(path: String, standalone: Bool = false) throws {
         var db: OpaquePointer?
-        let flags = SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX
+        let flags = (standalone ? SQLITE_OPEN_READONLY : (SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE)) | SQLITE_OPEN_FULLMUTEX
         guard sqlite3_open_v2(path, &db, flags, nil) == SQLITE_OK else {
             let message = db.map { String(cString: sqlite3_errmsg($0)) } ?? "Unable to open the database"
             sqlite3_close(db)
@@ -27,7 +27,7 @@ final class SQLiteConnection {
         handle = db
         sqlite3_busy_timeout(db, 3_000)
         try execute("PRAGMA foreign_keys = ON")
-        try execute("PRAGMA journal_mode = WAL")
+        if !standalone { try execute("PRAGMA journal_mode = WAL") }
     }
 
     func close() {

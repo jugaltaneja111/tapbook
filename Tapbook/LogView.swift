@@ -190,9 +190,9 @@ struct LogView: View {
         } label: {
             HStack(spacing: 4) {
                 Text(selectedWallet.map { "\($0.emoji) \($0.name)" } ?? "Wallet")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(.footnote, weight: .semibold))
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(.system(.caption, weight: .bold))
             }
             .foregroundStyle(Theme.secondary)
             .padding(.horizontal, 10)
@@ -222,7 +222,7 @@ struct LogView: View {
                         HStack(spacing: 8) {
                             Text(category.emoji).font(.title3)
                             Text(category.name)
-                                .font(.system(size: 15, weight: .semibold))
+                                .font(.system(.subheadline, weight: .semibold))
                         }
                         .padding(.horizontal, 15)
                         .padding(.vertical, 10)
@@ -279,7 +279,7 @@ struct LogView: View {
             isCredit.toggle()
         } label: {
             Text("Credit")
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(.subheadline, weight: .semibold))
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
                 .foregroundStyle(isCredit ? Theme.onAccent : Theme.secondary)
@@ -293,7 +293,7 @@ struct LogView: View {
         let enabled = canSave && subtotal == nil
         return Button(action: save) {
             Text(isCredit ? "Save credit" : "Save")
-                .font(.system(size: 17, weight: .semibold))
+                .font(.system(.body, weight: .semibold))
                 .frame(maxWidth: .infinity)
                 .frame(height: 52)
                 .foregroundStyle(enabled ? Theme.onAccent : Theme.secondary)

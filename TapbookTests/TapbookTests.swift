@@ -555,7 +555,7 @@ final class TapbookTests: XCTestCase {
         XCTAssertTrue(csv.contains("Lunch"))
 
         let backupURL = try ExportFiles.write(
-            data: try ArchiveCoding.encode(store.exportArchive()),
+            data: try ArchiveCoding.encode(store.checkedArchive()),
             name: "Tapbook.tapbook",
             directory: folder
         )
@@ -590,7 +590,7 @@ final class TapbookTests: XCTestCase {
         ))
 
         let exportedAt = date(2025, 7, 3)
-        let archive = store.exportArchive(now: exportedAt)
+        let archive = try store.checkedArchive(now: exportedAt)
         let data = try ArchiveCoding.encode(archive)
         XCTAssertTrue(String(data: data, encoding: .utf8)?.contains("tapbook") == true)
         let decoded = try ArchiveCoding.decode(data)
@@ -1131,6 +1131,107 @@ final class TapbookTests: XCTestCase {
         let decoded = try JSONDecoder().decode(WidgetSnapshot.self, from: coded)
         XCTAssertEqual(decoded.cycleSpendDecimal, 60)
         XCTAssertEqual(WidgetLoader.load(directory: scratch()).currencyCode, "INR")
+    }
+
+    func testFailedIntentRollsBackAndCanRetryImmediately() throws {
+        let store = try makeStore()
+        let db = try SQLiteConnection(path: store.directory.appendingPathComponent("tapbook.sqlite").path)
+        try db.execute("CREATE TRIGGER fail_settings BEFORE UPDATE ON meta WHEN NEW.key='settings' BEGIN SELECT RAISE(ABORT,'test'); END")
+        let now = Date()
+        XCTAssertThrowsError(try ExpenseLogger.commit(amount: 123, categoryID: SeedID.food, now: now, store: store))
+        XCTAssertTrue(try store.checkedArchive().transactions.isEmpty)
+        try db.execute("DROP TRIGGER fail_settings")
+        XCTAssertTrue(try ExpenseLogger.commit(amount: 123, categoryID: SeedID.food, now: now, store: store).saved)
+        XCTAssertFalse(try ExpenseLogger.commit(amount: 123, categoryID: SeedID.food, now: now, store: store).saved)
+        XCTAssertEqual(try store.checkedArchive().transactions.count, 1)
+    }
+
+    func testReadFailureDoesNotExportOrResetSettings() throws {
+        let store = try makeStore()
+        let db = try SQLiteConnection(path: store.directory.appendingPathComponent("tapbook.sqlite").path)
+        try db.execute("UPDATE meta SET value='broken' WHERE key='settings'")
+        XCTAssertThrowsError(try store.checkedArchive())
+        XCTAssertThrowsError(try store.addTransaction(sample(amount: 12, date: Date())))
+        XCTAssertEqual(try db.query("SELECT value FROM meta WHERE key='settings'").first?.text("value"), "broken")
+        try db.execute("DROP TABLE transactions")
+        XCTAssertThrowsError(try store.checkedRows(range: nil, walletID: nil, categoryID: nil, search: nil))
+    }
+
+    func testReorderRollbackAndRestoreSafetyFailure() throws {
+        let store = try makeStore()
+        let original = try store.checkedArchive()
+        let db = try SQLiteConnection(path: store.directory.appendingPathComponent("tapbook.sqlite").path)
+        try db.execute("CREATE TRIGGER stop_order BEFORE UPDATE ON wallets WHEN NEW.sort_order=1 BEGIN SELECT RAISE(ABORT,'test'); END")
+        XCTAssertThrowsError(try store.reorderWallets(ids: original.wallets.reversed().map(\.id)))
+        XCTAssertEqual(try store.checkedArchive().wallets, original.wallets)
+        _ = try store.addTransaction(sample(amount: 9, date: Date()))
+        XCTAssertThrowsError(try store.replace(with: original) { _ in throw StoreError.invalid("Disk full") })
+        XCTAssertEqual(try store.checkedArchive().transactions.count, 1)
+    }
+
+    func testLocationChangeCopiesAccessibleStoreAndProtectsMissingStore() throws {
+        let suite = UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let old = try makeStore()
+        let saved = try old.addTransaction(sample(amount: 12, date: Date()))
+        let group = ResolvedStore(mode: .appGroup, directory: scratch(), groupID: "test")
+        prefs.set("local", forKey: StoreContinuity.key)
+        let migrated = try StoreContinuity.open(group, local: old.directory, defaults: prefs)
+        XCTAssertEqual(migrated.transaction(id: saved.id)?.amount, 12)
+        XCTAssertNotNil(old.transaction(id: saved.id))
+        let missing = ResolvedStore(mode: .appGroup, directory: scratch(), groupID: "test")
+        XCTAssertThrowsError(try StoreContinuity.open(missing, local: old.directory, defaults: prefs))
+        XCTAssertFalse(StoreContinuity.exists(missing.directory))
+    }
+
+    func testPortablePreferencesRoundTrip() throws {
+        let suite = UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let folder = scratch()
+        let item = TapTemplate(title: "Tea", categoryID: "food", walletID: "cash", amount: 20, code: "INR", credit: false, note: "")
+        let payload = PortablePreferences(text: ["tapbook.stars":"abc", "categoryLimit.INR.overall.food":"500", "accent":"Mint", "bookLock":"false"], switches: ["tapbook.calc":true], templates: [item])
+        try payload.apply(defaults: prefs, folder: folder)
+        var archive = try makeStore().checkedArchive()
+        archive.personalisation = try JSONEncoder().encode(PortablePreferences.capture(defaults: prefs, folder: folder))
+        let data = try XCTUnwrap(ArchiveCoding.decode(ArchiveCoding.encode(archive)).personalisation)
+        let result = try JSONDecoder().decode(PortablePreferences.self, from: data)
+        XCTAssertEqual(result.templates.first?.id, item.id)
+        XCTAssertEqual(result.text["tapbook.stars"], "abc")
+        XCTAssertEqual(result.text["categoryLimit.INR.overall.food"], "500")
+        XCTAssertEqual(result.switches["tapbook.calc"], true)
+        XCTAssertNil(result.text["bookLock"])
+    }
+
+    func testSafeCSVAndLiteralNotes() throws {
+        XCTAssertEqual(CSVExporter.escape(" =1+1"), "' =1+1")
+        let url = try ExportFiles.write(text: "₹🍔", name: "test.csv", directory: scratch())
+        XCTAssertEqual(Array(try Data(contentsOf: url).prefix(3)), [239,187,191])
+        XCTAssertNil(LogLink.parseAmount("1.2.3"))
+        let link = try XCTUnwrap(URL(string: "tapbook://log?note=C%2B%2B%20%2520"))
+        XCTAssertEqual(LogLink.parse(link)?.note, "C++ %20")
+    }
+
+    func testSelectionKeepsReviewedBytesWhenFilesCopyDisappears() throws {
+        let store = try makeStore()
+        _ = try store.addTransaction(sample(amount: 99, date: Date()))
+        let data = try ArchiveCoding.encode(store.checkedArchive())
+        let url = try ExportFiles.write(data: data, name: "Saved copy.tapbook", directory: scratch())
+        let selection = try BackupSelection(file: url)
+        try FileManager.default.removeItem(at: url)
+        XCTAssertEqual(selection.entries, 1)
+        XCTAssertEqual(selection.name, "Saved copy.tapbook")
+        XCTAssertEqual(selection.data, data)
+        XCTAssertThrowsError(try BackupSelection(file: url))
+    }
+
+    func testSelectionRejectsInvalidFilesWithoutChangingData() throws {
+        let store = try makeStore()
+        let tx = try store.addTransaction(sample(amount: 45, date: Date()))
+        let url = try ExportFiles.write(data: Data("not a backup".utf8), name: "Bad.tapbook", directory: scratch())
+        XCTAssertThrowsError(try BackupSelection(file: url))
+        XCTAssertNotNil(store.transaction(id: tx.id))
     }
 
     private func makeStore() throws -> ExpenseStore {

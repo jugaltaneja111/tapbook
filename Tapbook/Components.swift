@@ -8,7 +8,7 @@ struct SettingsGear: View {
             model.showingSettings = true
         } label: {
             Image(systemName: "slider.horizontal.3")
-                .font(.system(size: 18, weight: .semibold))
+                .font(.system(.body, weight: .semibold))
                 .foregroundStyle(Theme.text)
                 .frame(width: 44, height: 44)
         }
@@ -26,7 +26,7 @@ struct ScreenHeader: View {
         ZStack {
             VStack(spacing: 2) {
                 Text(title)
-                    .font(.system(size: 25, weight: .bold, design: .rounded))
+                    .font(.system(.title, design: .rounded, weight: .bold))
                     .foregroundStyle(Theme.text)
                 if let subtitle {
                     Text(subtitle)
@@ -105,6 +105,8 @@ struct Keypad: View {
                 .disabled(key == .decimal && fractionDigits == 0)
                 .opacity(key == .decimal && fractionDigits == 0 ? 0.35 : 1)
                 .accessibilityLabel(accessibility(key))
+                .accessibilityHint(key == .backspace ? "Touch and hold to clear the amount" : "")
+                .accessibilityAction(named: Text("Clear amount")) { clear() }
                 .simultaneousGesture(LongPressGesture(minimumDuration: 0.55).onEnded { _ in
                     if key == .backspace { clear() }
                 })
@@ -117,7 +119,7 @@ struct Keypad: View {
         switch key {
         case let .digit(value):
             Text("\(value)")
-                .font(.system(size: 27, weight: .medium, design: .rounded))
+                .font(.system(.title, design: .rounded, weight: .medium))
                 .foregroundStyle(Theme.text)
         case .decimal:
             Text(".")
@@ -126,7 +128,7 @@ struct Keypad: View {
                 .offset(y: -4)
         case .backspace:
             Image(systemName: "delete.left")
-                .font(.system(size: 22, weight: .semibold))
+                .font(.system(.title2, weight: .semibold))
                 .foregroundStyle(Theme.text)
         }
     }
@@ -156,13 +158,13 @@ struct ToastBanner: View {
     var body: some View {
         HStack(spacing: 12) {
             Text(banner.message)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(.subheadline, weight: .semibold))
                 .foregroundStyle(Theme.text)
                 .lineLimit(2)
             Spacer(minLength: 0)
             if banner.canUndo {
                 Button("Undo", action: undo)
-                    .font(.system(size: 15, weight: .bold))
+                    .font(.system(.subheadline, weight: .bold))
                     .foregroundStyle(Theme.onAccent)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)

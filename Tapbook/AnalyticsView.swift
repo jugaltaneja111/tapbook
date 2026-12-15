@@ -182,7 +182,7 @@ struct AnalyticsView: View {
                 Image(systemName: "chevron.down")
                     .font(.caption.weight(.bold))
             }
-            .font(.system(size: 14, weight: .semibold))
+            .font(.system(.footnote, weight: .semibold))
             .foregroundStyle(Theme.text)
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -262,7 +262,7 @@ struct AnalyticsView: View {
     private func paceLine(_ snapshot: AnalyticsSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("On pace for \(money(MoneyMath.round(snapshot.projected, scale: 0)))")
-                .font(.system(size: 16, weight: .semibold))
+                .font(.system(.subheadline, weight: .semibold))
                 .foregroundStyle(Theme.pace)
             Text("\(money(snapshot.dailyAverage))/day average")
                 .font(.subheadline)
@@ -298,7 +298,7 @@ struct AnalyticsView: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(Theme.secondary)
             Text(value)
-                .font(.system(size: 24, weight: .bold, design: .rounded))
+                .font(.system(.title, design: .rounded, weight: .bold))
                 .foregroundStyle(over ? Theme.destructive : Theme.text)
                 .minimumScaleFactor(0.5)
                 .lineLimit(1)
@@ -334,6 +334,8 @@ struct AnalyticsView: View {
                     y: .value("Spent", max(bar.netDouble, 0))
                 )
                 .foregroundStyle(Theme.pace)
+                .accessibilityLabel(Text(bar.label))
+                .accessibilityValue(Text(money(bar.net)))
                 .cornerRadius(4)
             }
             .accessibilityHidden(mask)
@@ -343,7 +345,7 @@ struct AnalyticsView: View {
                     AxisValueLabel {
                         if let month = value.as(Int.self), snapshot.bars.indices.contains(month - 1) {
                             Text(snapshot.bars[month - 1].label)
-                                .font(.system(size: 11, weight: .medium))
+                                .font(.system(.caption, weight: .medium))
                                 .foregroundStyle(Theme.secondary)
                         }
                     }
@@ -363,7 +365,7 @@ struct AnalyticsView: View {
                             Text(money(bar.net))
                                 .foregroundStyle(bar.net < 0 ? Theme.credit : Theme.secondary)
                         }
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(.subheadline, weight: .semibold))
                         .padding(.vertical, 8)
                     }
                     .buttonStyle(.plain)
@@ -397,7 +399,10 @@ struct AnalyticsView: View {
                     Chart(snapshot.categories.filter { $0.share > 0 }) { row in
                         SectorMark(angle: .value("Share", row.share), innerRadius: .ratio(0.74), angularInset: 1.5)
                             .foregroundStyle(Color(hex: model.category(id: row.categoryID)?.colorHex ?? "8E8E93"))
+                            .accessibilityLabel(Text(model.category(id: row.categoryID)?.name ?? "Category"))
+                            .accessibilityValue(Text("\(Int((row.share * 100).rounded()))%"))
                     }
+                    .accessibilityHidden(mask)
                     .chartAngleSelection(value: $angle)
                     .onChange(of: angle) { _, selection in
                         guard var position = selection else { return }
@@ -453,7 +458,7 @@ struct AnalyticsView: View {
                     .foregroundStyle(row.net < 0 ? Theme.credit : Theme.text)
                 Image(systemName: "chevron.right").font(.caption).foregroundStyle(Theme.secondary)
             }
-            .font(.system(size: 15, weight: .semibold))
+            .font(.system(.subheadline, weight: .semibold))
             HStack(spacing: 8) {
             GeometryReader { proxy in
                 ZStack(alignment: .leading) {

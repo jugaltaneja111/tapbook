@@ -49,15 +49,21 @@ enum MoneyFormat {
     }
 
     static func currency(_ amount: Decimal, code: String, locale: Locale = .current) -> String {
+        let whole = amount == MoneyMath.round(amount, scale: 0)
+        let key = "tapbook.money.\(locale.identifier).\(code).\(whole)"
+        let cache = Thread.current.threadDictionary
+        if let formatter = cache[key] as? NumberFormatter {
+            return formatter.string(from: amount as NSDecimalNumber) ?? DecimalCoding.encode(amount)
+        }
         let formatter = NumberFormatter()
         formatter.numberStyle = .currency
         formatter.locale = code == "INR" ? Locale(identifier: "en_IN") : locale
         formatter.currencyCode = code
         if code == "INR" { formatter.groupingSize = 3; formatter.secondaryGroupingSize = 2 }
         let scale = fractionDigits(for: code)
-        let whole = amount == MoneyMath.round(amount, scale: 0)
         formatter.minimumFractionDigits = 0
         formatter.maximumFractionDigits = whole ? 0 : scale
+        cache[key] = formatter
         return formatter.string(from: amount as NSDecimalNumber) ?? DecimalCoding.encode(amount)
     }
 
@@ -226,7 +232,9 @@ enum LogLink {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         text = text.replacingOccurrences(of: "\u{00a0}", with: "")
         text = text.replacingOccurrences(of: " ", with: "")
-        let allowed = text.filter { $0.isNumber || $0 == "." || $0 == "," || $0 == "-" }
+        let allowed = text.trimmingCharacters(in: CharacterSet(charactersIn: "₹$€£¥"))
+        let pattern = #"^-?(?:[0-9]+(?:[.,][0-9]+)?|[.,][0-9]+|[0-9]{1,3}(?:,[0-9]{2})*,[0-9]{3}(?:\.[0-9]+)?|[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]+)?|[0-9]{1,3}(?:\.[0-9]{3})+,[0-9]+)$"#
+        guard allowed.range(of: pattern, options: .regularExpression) != nil else { return nil }
         guard allowed.contains(where: \.isNumber) else { return nil }
         let normalized = normalizeSeparators(allowed)
         return DecimalCoding.decode(normalized)
@@ -257,11 +265,12 @@ enum LogLink {
         let host = url.host?.lowercased() ?? ""
         let path = url.path.lowercased()
         guard host == "log" || path == "/log" || path == "log" else { return nil }
-        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedQueryItems ?? []
         func value(_ name: String) -> String? {
             guard let raw = items.first(where: { $0.name.lowercased() == name })?.value else { return nil }
-            let decoded = raw.removingPercentEncoding ?? raw
-            return decoded.replacingOccurrences(of: "+", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+            // Preserve literal C++ and encoded plus signs. Older links use a single + for spaces.
+            let encoded = raw.contains("++") ? raw : raw.replacingOccurrences(of: "+", with: " ")
+            return (encoded.removingPercentEncoding ?? encoded).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         let amountRaw = value("amount")
         let amount = amountRaw.flatMap(parseAmount)
