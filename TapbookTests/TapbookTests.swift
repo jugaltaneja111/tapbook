@@ -139,6 +139,31 @@ final class TapbookTests: XCTestCase {
         XCTAssertEqual(again.schemaVersion(), 2)
     }
 
+    func testRenameExistingWalletKeepsExpensesAndSettings() throws {
+        let store = try makeStore()
+        let custom = try store.addWallet(name: "Travel", emoji: "✈️", colorHex: "4C8DFF", budget: 250)
+        let original = store.wallets(includeArchived: true)
+        for id in [SeedID.cash, SeedID.bank, SeedID.card, custom.id] {
+            let entry = try store.addTransaction(sample(amount: 20, wallet: id, date: date(2025, 3, 2)))
+            let before = try XCTUnwrap(original.first { $0.id == id })
+            var edited = before
+            edited.name = "My " + before.name
+            try store.updateWallet(edited)
+            let wallets = store.wallets(includeArchived: true)
+            XCTAssertEqual(wallets.map(\.id), original.map(\.id))
+            let after = try XCTUnwrap(wallets.first { $0.id == id })
+            XCTAssertEqual(after.name, edited.name)
+            XCTAssertEqual(after.isDefault, before.isDefault)
+            XCTAssertEqual(after.budgetAmount, before.budgetAmount)
+            XCTAssertEqual(store.transaction(id: entry.id)?.walletID, id)
+        }
+        try store.setWalletArchived(id: custom.id, archived: true)
+        var archived = try XCTUnwrap(store.wallets(includeArchived: true).first { $0.id == custom.id })
+        archived.name = "Old trips"
+        try store.updateWallet(archived)
+        XCTAssertTrue(store.wallets(includeArchived: true).contains { $0.id == custom.id && $0.isArchived && $0.name == "Old trips" })
+    }
+
     func testWalletCRUDReorderArchiveDeleteAndDefault() throws {
         let store = try makeStore()
         let created = try store.addWallet(name: "  Travel  ", emoji: "✈️", colorHex: "#4C8DFF", budget: 250)

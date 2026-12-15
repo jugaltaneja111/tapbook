@@ -3,73 +3,109 @@ import UIKit
 
 struct WalletListView: View {
     @Environment(AppModel.self) private var model
-    @State private var editing: Wallet?
-    @State private var creating = false
+    @Environment(\.colorScheme) private var scheme
+    @AppStorage("mask") private var mask = false
+    @State private var editor: Editor?
     @State private var reordering = false
+
+    private enum Editor: Identifiable {
+        case new
+        case existing(Wallet)
+
+        var id: String {
+            switch self {
+            case .new: return "new"
+            case .existing(let wallet): return "edit-" + wallet.id
+            }
+        }
+
+        var wallet: Wallet? {
+            if case .existing(let wallet) = self { return wallet }
+            return nil
+        }
+    }
+
+    private var background: Color { scheme == .dark ? .black : Theme.background }
 
     var body: some View {
         List {
             Section {
-                ForEach(model.allWallets) { wallet in
-                    Button {
-                        editing = wallet
-                    } label: {
-                        HStack(spacing: 12) {
-                            EmojiBadge(emoji: wallet.emoji, color: Color(hex: wallet.colorHex), size: 36)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(wallet.name)
-                                    .foregroundStyle(Theme.text)
-                                Text(walletLine(wallet))
-                                    .font(.caption)
-                                    .foregroundStyle(Theme.secondary)
-                            }
-                            Spacer()
-                            if wallet.isDefault {
-                                Text("Default")
-                                    .font(.caption.weight(.bold))
-                                    .foregroundStyle(Theme.tertiary)
-                            }
-                        }
+                if reordering {
+                    ForEach(model.allWallets) { wallet in
+                        walletRow(wallet)
                     }
-                    .listRowBackground(Theme.card)
+                    .onMove { indices, destination in
+                        var ids = model.allWallets.map(\.id)
+                        ids.move(fromOffsets: indices, toOffset: destination)
+                        model.reorderWallets(ids)
+                    }
+                } else {
+                    ForEach(model.allWallets) { wallet in
+                        Button { editor = .existing(wallet) } label: {
+                            walletRow(wallet)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Edit wallet name, icon and budget")
+                    }
                 }
-                .onMove { indices, destination in
-                    var ids = model.allWallets.map(\.id)
-                    ids.move(fromOffsets: indices, toOffset: destination)
-                    model.reorderWallets(ids)
-                }
+            } header: {
+                HStack {
+                    Text(reordering ? "Drag wallets to reorder" : "Tap a wallet to edit")
+                        .font(.subheadline)
+                    Spacer()
+                    if model.allWallets.count > 1 {
+                        Button(reordering ? "Done" : "Reorder") { reordering.toggle() }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Theme.accent)
+                            .frame(minHeight: 44)
+                    }
+                }.textCase(nil)
             }
+            .listRowBackground(Theme.card)
         }
         .scrollContentBackground(.hidden)
-        .background(Theme.background)
+        .background(background.ignoresSafeArea())
+        .toolbarBackground(background, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
         .navigationTitle("Wallets")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button(reordering ? "Done" : "Reorder") { reordering.toggle() }
-            }
             ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    creating = true
-                } label: {
-                    Image(systemName: "plus")
-                }
+                Button { editor = .new } label: { Image(systemName: "plus") }
+                    .accessibilityLabel("Add wallet")
+                    .disabled(reordering)
             }
         }
         .environment(\.editMode, .constant(reordering ? .active : .inactive))
-        .sheet(item: $editing) { wallet in
-            WalletEditor(wallet: wallet)
-                .environment(model)
+        .sheet(item: $editor) { route in
+            WalletEditor(wallet: route.wallet).environment(model)
         }
-        .sheet(isPresented: $creating) {
-            WalletEditor(wallet: nil)
-                .environment(model)
+    }
+
+    private func walletRow(_ wallet: Wallet) -> some View {
+        HStack(spacing: 12) {
+            EmojiBadge(emoji: wallet.emoji, color: Color(hex: wallet.colorHex), size: 40)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(wallet.name).font(.headline).foregroundStyle(Theme.text)
+                Text(walletLine(wallet)).font(.caption).foregroundStyle(Theme.secondary)
+            }
+            .multilineTextAlignment(.leading)
+            Spacer(minLength: 0)
+            if wallet.isDefault {
+                Text("Default").font(.caption.weight(.semibold)).foregroundStyle(Theme.secondary)
+            }
+            if !reordering {
+                Image(systemName: "pencil").foregroundStyle(Theme.accent).accessibilityHidden(true)
+            }
         }
+        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+        .contentShape(Rectangle())
     }
 
     private func walletLine(_ wallet: Wallet) -> String {
         var parts: [String] = []
         if wallet.isArchived { parts.append("Archived") }
-        if let budget = wallet.budgetAmount {
+        if !mask, let budget = wallet.budgetAmount {
             parts.append(MoneyFormat.currency(budget, code: model.settings.currencyCode))
         }
         return parts.isEmpty ? "Active" : parts.joined(separator: " · ")
@@ -127,6 +163,8 @@ struct CategoryListView: View {
 }
 
 private struct WalletEditor: View {
+    @Environment(\.colorScheme) private var scheme
+    private var background: Color { scheme == .dark ? .black : Theme.background }
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
@@ -152,12 +190,19 @@ private struct WalletEditor: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Wallet") {
-                    TextField("Name", text: $name)
+                Section("Wallet name") {
+                    TextField("Wallet name", text: $name)
+                        .font(.headline)
+                        .submitLabel(.done)
+                        .accessibilityLabel("Wallet name")
+                }
+                .listRowBackground(Theme.card)
+                Section("Appearance") {
                     IconChooser(emoji: $emoji, name: name, color: colorHex)
                     colorChoices
                     ColorPicker("Colour", selection: colorBinding, supportsOpacity: false)
                 }
+                .listRowBackground(Theme.card)
                 Section("Budget") {
                     TextField("Monthly budget for this wallet", text: $budgetText)
                         .keyboardType(.decimalPad)
@@ -166,22 +211,29 @@ private struct WalletEditor: View {
                         Toggle("Archived", isOn: $isArchived)
                     }
                 }
+                .listRowBackground(Theme.card)
                 if walletID != nil {
                     Section {
                         Button("Delete wallet", role: .destructive) { confirmingDelete = true }
                     }
+                    .listRowBackground(Theme.card)
                 }
                 if let errorText {
                     Text(errorText).foregroundStyle(Theme.destructive)
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(Theme.background)
-            .navigationTitle(walletID == nil ? "New wallet" : "Wallet")
+            .background(background.ignoresSafeArea())
+            .toolbarBackground(background, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .navigationTitle(walletID == nil ? "New wallet" : "Edit wallet")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Save", action: save) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save", action: save)
+                        .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
             }
             .alert("Delete this wallet?", isPresented: $confirmingDelete) {
                 Button("Delete", role: .destructive, action: delete)
@@ -219,11 +271,17 @@ private struct WalletEditor: View {
             ? nil
             : AmountEntry.decimal(from: AmountEntry.sanitize(budgetText, fractionDigits: 2))
         do {
-            if let walletID, var wallet = model.wallet(id: walletID) {
+            if let walletID {
+                guard var wallet = model.wallet(id: walletID) else {
+                    errorText = "This wallet no longer exists."
+                    return
+                }
                 wallet.name = name
                 wallet.emoji = emoji
                 wallet.colorHex = colorHex
-                wallet.budgetAmount = budget
+                if budgetText != (wallet.budgetAmount.map(DecimalCoding.encode) ?? "") {
+                    wallet.budgetAmount = budget
+                }
                 wallet.isDefault = isDefault
                 wallet.isArchived = isArchived
                 try model.updateWallet(wallet)
