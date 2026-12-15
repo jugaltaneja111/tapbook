@@ -148,11 +148,15 @@ final class TapbookTests: XCTestCase {
             let before = try XCTUnwrap(original.first { $0.id == id })
             var edited = before
             edited.name = "My " + before.name
+            edited.emoji = "🧑🏽‍🍳"
+            edited.colorHex = "B052DB"
             try store.updateWallet(edited)
             let wallets = store.wallets(includeArchived: true)
             XCTAssertEqual(wallets.map(\.id), original.map(\.id))
             let after = try XCTUnwrap(wallets.first { $0.id == id })
             XCTAssertEqual(after.name, edited.name)
+            XCTAssertEqual(after.emoji, edited.emoji)
+            XCTAssertEqual(after.colorHex, edited.colorHex)
             XCTAssertEqual(after.isDefault, before.isDefault)
             XCTAssertEqual(after.budgetAmount, before.budgetAmount)
             XCTAssertEqual(store.transaction(id: entry.id)?.walletID, id)
