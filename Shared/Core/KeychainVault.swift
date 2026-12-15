@@ -207,19 +207,29 @@ enum StoreContinuity {
         let fm = FileManager.default
         let stage = folder.appendingPathComponent(UUID().uuidString)
         defer { try? fm.removeItem(at: stage) }
-        try autoreleasepool {
-            let db = try ExpenseStore(directory: stage, seedIfEmpty: false)
-            try db.replace(with: archive)
-            let copy = try db.checkedArchive()
-            guard copy.transactions.count == archive.transactions.count else {
-                throw StoreError.archive("Could not verify restored entries.")
+        let db = try ExpenseStore(directory: stage, seedIfEmpty: false)
+        try db.replace(with: archive)
+        let file = stage.appendingPathComponent("verified.sqlite")
+        try db.writeStandaloneCopy(to: file)
+        try verify(file, archive: archive)
+        try fm.moveItem(at: file, to: folder.appendingPathComponent("tapbook.sqlite"))
+    }
+
+    private static func verify(_ url: URL, archive: TapbookArchive) throws {
+        let check = try SQLiteConnection(path: url.path, standalone: true)
+        defer { check.close() }
+        let integrity = try check.query("PRAGMA quick_check")
+        guard integrity.first?.text("quick_check") == "ok",
+              try check.query("PRAGMA foreign_key_check").isEmpty else {
+            throw StoreError.sqlite("The recovered database failed verification.")
+        }
+        for (table, count) in [("transactions", archive.transactions.count),
+                               ("wallets", archive.wallets.count), ("categories", archive.categories.count)] {
+            let rows = try check.query("SELECT COUNT(*) AS n FROM \(table)")
+            guard rows.first?.int("n") == Int64(count) else {
+                throw StoreError.sqlite("The recovered record count does not match.")
             }
         }
-        let file = stage.appendingPathComponent("tapbook.sqlite")
-        guard !fm.fileExists(atPath: file.path + "-wal") else {
-            throw StoreError.sqlite("Could not finish preparing the restored database.")
-        }
-        try fm.moveItem(at: file, to: folder.appendingPathComponent("tapbook.sqlite"))
     }
 
     static func open(_ location: ResolvedStore, local: URL, defaults: UserDefaults) throws -> ExpenseStore {

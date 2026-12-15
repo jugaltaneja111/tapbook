@@ -450,6 +450,11 @@ final class ExpenseStore {
             transactions: try transactionsUnlocked(range: nil, walletID: nil, categoryID: nil, search: nil))
     }
 
+    // Consolidate committed WAL pages into a separate, closed database.
+    func writeStandaloneCopy(to url: URL) throws {
+        try sync { try db.run("VACUUM INTO ?", [.text(url.path)]) }
+    }
+
     func checkedArchive(now: Date = Date()) throws -> TapbookArchive {
         try sync { try inTransaction("BEGIN") { try archiveUnlocked(now: now) } }
     }
