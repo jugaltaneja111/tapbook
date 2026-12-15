@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import LocalAuthentication
 
 @main
@@ -41,19 +42,28 @@ struct TapbookApp: App {
 }
 
 struct RootView: View {
+    @State private var importingRecovery = false
     @Environment(AppModel.self) private var model
 
     var body: some View {
         @Bindable var model = model
         ZStack {
             Theme.background.ignoresSafeArea()
-            if let loadError = model.loadError, model.activeWallets.isEmpty {
+            if let loadError = model.loadError {
                 VStack(spacing: 12) {
-                    Text("Tapbook")
+                    Text("Storage unavailable")
                         .font(.system(size: 34, weight: .bold))
                     Text(loadError)
                         .multilineTextAlignment(.center)
                         .foregroundStyle(Theme.secondary)
+                    Button("Retry") { model.retry() }
+                    if model.canRecover {
+                        Button("Restore backup into empty storage") { importingRecovery = true }
+                    }
+                }
+                .fileImporter(isPresented: $importingRecovery, allowedContentTypes: [.tapbookArchive, .json, .data]) { result in
+                    do { try model.restore(from: result.get()) }
+                    catch { model.loadError = error.localizedDescription }
                 }
                 .padding(24)
             } else {
@@ -68,6 +78,7 @@ struct RootView: View {
                         .tag(AppTab.analytics)
                         .tabItem { Label("Analytics", systemImage: "chart.xyaxis.line") }
                 }
+                .id(model.restoreID)
                 .toolbarBackground(.visible, for: .tabBar)
                 .toolbarBackground(Theme.background, for: .tabBar)
             }

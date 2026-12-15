@@ -8,19 +8,23 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: tapbook-ipa-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: macos-15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     timeout-minutes: 90
     steps:
       - name: Check out the repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
 
       # The release tag and title come from project.yml, so raising MARKETING_VERSION there
       # is the only edit a new release needs. Pull requests run this too, to catch a bad value.
@@ -38,23 +42,42 @@ jobs:
           echo "build=${build}" >> "${GITHUB_OUTPUT}"
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip" | shasum -a 256 -c -
+          unzip -q xcodegen.zip -d generator
+          binary="$(find generator -type f -name xcodegen -print -quit)"
+          test -x "$binary"
+          echo "$RUNNER_TEMP/$(dirname "$binary")" >> "$GITHUB_PATH"
 
       - name: Test, build, and package the IPA
         run: bash scripts/build-ipa.sh
 
       - name: Upload the IPA
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: Tapbook-ipa
           path: Tapbook.ipa
           if-no-files-found: error
 
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: Tapbook-ipa
       - name: Publish the GitHub Release
-        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
           tag="v${VERSION}"
           if gh release view "${tag}" >/dev/null 2>&1; then

@@ -60,7 +60,11 @@ final class ExpenseStore {
         db = try SQLiteConnection(path: path)
         do {
             try migrate()
-            if seedIfEmpty && walletsUnlocked(includeArchived: true).isEmpty {
+            if seedIfEmpty, try walletsUnlocked(includeArchived: true).isEmpty {
+                guard try meta("settings") == nil, try categoriesUnlocked().isEmpty,
+                      try count("SELECT COUNT(*) AS n FROM transactions", []) == 0 else {
+                    throw StoreError.sqlite("Incomplete database. Restore a backup before continuing.")
+                }
                 try seedUnlocked()
             }
         } catch let error as StoreError {
@@ -89,53 +93,53 @@ final class ExpenseStore {
     }
 
     func wallets(includeArchived: Bool) -> [Wallet] {
-        sync { walletsUnlocked(includeArchived: includeArchived) }
+        sync { (try? walletsUnlocked(includeArchived: includeArchived)) ?? [] }
     }
 
     func categories() -> [Category] {
-        sync { categoriesUnlocked() }
+        sync { (try? categoriesUnlocked()) ?? [] }
     }
 
     func settings() -> AppSettings {
-        sync { settingsUnlocked() }
+        sync { (try? settingsUnlocked()) ?? .fresh }
     }
 
     func save(settings: AppSettings, now: Date = Date()) throws {
-        try sync {
+        try mutate {
             var next = settings.normalized()
             next.updatedAt = now
             try saveSettingsUnlocked(next)
-            didMutate()
+
         }
     }
 
     func activeWalletID() -> String? {
-        sync { activeWalletIDUnlocked() }
+        sync { (try? activeWalletIDUnlocked()) }
     }
 
     func addWallet(name: String, emoji: String, colorHex: String, budget: Decimal?, now: Date = Date()) throws -> Wallet {
-        try sync {
+        try mutate {
             let wallet = Wallet(
                 id: UUID().uuidString,
                 name: try Self.cleanName(name),
                 emoji: try Self.cleanEmoji(emoji),
                 colorHex: Self.cleanHex(colorHex),
-                sortOrder: walletsUnlocked(includeArchived: true).count,
+                sortOrder: try walletsUnlocked(includeArchived: true).count,
                 isArchived: false,
-                isDefault: walletsUnlocked(includeArchived: true).isEmpty,
+                isDefault: try walletsUnlocked(includeArchived: true).isEmpty,
                 budgetAmount: Self.cleanBudget(budget),
                 createdAt: now
             )
             try insertWalletUnlocked(wallet)
             try ensureDefaultUnlocked()
-            didMutate()
-            return walletsUnlocked(includeArchived: true).first { $0.id == wallet.id } ?? wallet
+
+            return try walletsUnlocked(includeArchived: true).first { $0.id == wallet.id } ?? wallet
         }
     }
 
     func updateWallet(_ wallet: Wallet) throws {
-        try sync {
-            guard walletsUnlocked(includeArchived: true).contains(where: { $0.id == wallet.id }) else {
+        try mutate {
+            guard try walletsUnlocked(includeArchived: true).contains(where: { $0.id == wallet.id }) else {
                 throw StoreError.invalid("That wallet is no longer here.")
             }
             let updated = Wallet(
@@ -150,7 +154,7 @@ final class ExpenseStore {
                 createdAt: wallet.createdAt
             )
             if updated.isArchived {
-                let others = walletsUnlocked(includeArchived: false).filter { $0.id != updated.id }
+                let others = try walletsUnlocked(includeArchived: false).filter { $0.id != updated.id }
                 if others.isEmpty {
                     throw StoreError.invalid("Keep at least one wallet.")
                 }
@@ -161,35 +165,35 @@ final class ExpenseStore {
             } else {
                 try ensureDefaultUnlocked()
             }
-            didMutate()
+
         }
     }
 
     func reorderWallets(ids: [String]) throws {
-        try sync {
+        try mutate {
             for (index, id) in ids.enumerated() {
                 try db.run(
                     "UPDATE wallets SET sort_order = ? WHERE id = ?",
                     [.int(Int64(index)), .text(id)]
                 )
             }
-            didMutate()
+
         }
     }
 
     func setDefaultWallet(id: String) throws {
-        try sync {
-            guard walletsUnlocked(includeArchived: false).contains(where: { $0.id == id }) else {
+        try mutate {
+            guard try walletsUnlocked(includeArchived: false).contains(where: { $0.id == id }) else {
                 throw StoreError.invalid("Choose a wallet that isn't archived.")
             }
             try setDefaultUnlocked(id: id)
-            didMutate()
+
         }
     }
 
     func setWalletArchived(id: String, archived: Bool) throws {
-        try sync {
-            let all = walletsUnlocked(includeArchived: true)
+        try mutate {
+            let all = try walletsUnlocked(includeArchived: true)
             guard all.contains(where: { $0.id == id }) else {
                 throw StoreError.invalid("That wallet is no longer here.")
             }
@@ -204,13 +208,13 @@ final class ExpenseStore {
                 [.int(archived ? 1 : 0), .text(id)]
             )
             try ensureDefaultUnlocked()
-            didMutate()
+
         }
     }
 
     func deleteWallet(id: String) throws {
-        try sync {
-            let all = walletsUnlocked(includeArchived: true)
+        try mutate {
+            let all = try walletsUnlocked(includeArchived: true)
             guard all.contains(where: { $0.id == id }) else { return }
             let remainingActive = all.filter { !$0.isArchived && $0.id != id }
             if remainingActive.isEmpty {
@@ -222,29 +226,29 @@ final class ExpenseStore {
             }
             try db.run("DELETE FROM wallets WHERE id = ?", [.text(id)])
             try ensureDefaultUnlocked()
-            didMutate()
+
         }
     }
 
     func addCategory(name: String, emoji: String, colorHex: String, now: Date = Date()) throws -> Category {
-        try sync {
+        try mutate {
             let category = Category(
                 id: UUID().uuidString,
                 name: try Self.cleanName(name),
                 emoji: try Self.cleanEmoji(emoji),
                 colorHex: Self.cleanHex(colorHex),
-                sortOrder: categoriesUnlocked().count,
+                sortOrder: try categoriesUnlocked().count,
                 createdAt: now
             )
             try insertCategoryUnlocked(category)
-            didMutate()
+
             return category
         }
     }
 
     func updateCategory(_ category: Category) throws {
-        try sync {
-            guard categoriesUnlocked().contains(where: { $0.id == category.id }) else {
+        try mutate {
+            guard try categoriesUnlocked().contains(where: { $0.id == category.id }) else {
                 throw StoreError.invalid("That category is no longer here.")
             }
             let updated = Category(
@@ -269,25 +273,25 @@ final class ExpenseStore {
                     .text(updated.id)
                 ]
             )
-            didMutate()
+
         }
     }
 
     func reorderCategories(ids: [String]) throws {
-        try sync {
+        try mutate {
             for (index, id) in ids.enumerated() {
                 try db.run(
                     "UPDATE categories SET sort_order = ? WHERE id = ?",
                     [.int(Int64(index)), .text(id)]
                 )
             }
-            didMutate()
+
         }
     }
 
     func deleteCategory(id: String) throws {
-        try sync {
-            let all = categoriesUnlocked()
+        try mutate {
+            let all = try categoriesUnlocked()
             guard all.contains(where: { $0.id == id }) else { return }
             if all.count <= 1 {
                 throw StoreError.invalid("Keep at least one category.")
@@ -297,20 +301,36 @@ final class ExpenseStore {
                 throw StoreError.inUse("This category has expenses. Move or delete them first.")
             }
             try db.run("DELETE FROM categories WHERE id = ?", [.text(id)])
-            didMutate()
+
         }
     }
 
     @discardableResult
     func addTransaction(_ draft: TransactionDraft, now: Date = Date()) throws -> Transaction {
-        try sync {
+        try insertExpense(draft, now: now, shortcutKey: nil)
+    }
+
+    enum Duplicate: Error { case recent }
+
+    func insertExpense(_ draft: TransactionDraft, now: Date, shortcutKey: String?) throws -> Transaction {
+        try mutate {
+            if let key = shortcutKey {
+                let last = try meta("intent.key")
+                let stamp = try meta("intent.time")
+                let date = stamp.flatMap { Double($0) }.map { Date(timeIntervalSince1970: $0) }
+                guard LogSaveDeduper.accept(key: key, now: now, previousKey: last, previousAt: date, window: 4) else {
+                    throw Duplicate.recent
+                }
+                try setMeta("intent.key", key)
+                try setMeta("intent.time", String(now.timeIntervalSince1970))
+            }
             guard draft.amount > 0 else {
                 throw StoreError.invalid("Enter an amount greater than zero.")
             }
-            guard walletsUnlocked(includeArchived: true).contains(where: { $0.id == draft.walletID }) else {
+            guard try walletsUnlocked(includeArchived: true).contains(where: { $0.id == draft.walletID }) else {
                 throw StoreError.invalid("Choose a wallet.")
             }
-            guard categoriesUnlocked().contains(where: { $0.id == draft.categoryID }) else {
+            guard try categoriesUnlocked().contains(where: { $0.id == draft.categoryID }) else {
                 throw StoreError.invalid("Choose a category.")
             }
             let transaction = Transaction(
@@ -326,27 +346,27 @@ final class ExpenseStore {
                 source: draft.source
             )
             try insertTransactionUnlocked(transaction)
-            var settings = settingsUnlocked()
+            var settings = try settingsUnlocked()
             settings.lastWalletID = draft.walletID
             settings.updatedAt = now
             try saveSettingsUnlocked(settings)
-            didMutate()
+
             return transaction
         }
     }
 
     func updateTransaction(_ transaction: Transaction) throws {
-        try sync {
-            guard transactionUnlocked(id: transaction.id) != nil else {
+        try mutate {
+            guard try transactionUnlocked(id: transaction.id) != nil else {
                 throw StoreError.invalid("That expense is no longer here.")
             }
             guard transaction.amount > 0 else {
                 throw StoreError.invalid("Enter an amount greater than zero.")
             }
-            guard walletsUnlocked(includeArchived: true).contains(where: { $0.id == transaction.walletID }) else {
+            guard try walletsUnlocked(includeArchived: true).contains(where: { $0.id == transaction.walletID }) else {
                 throw StoreError.invalid("Choose a wallet.")
             }
-            guard categoriesUnlocked().contains(where: { $0.id == transaction.categoryID }) else {
+            guard try categoriesUnlocked().contains(where: { $0.id == transaction.categoryID }) else {
                 throw StoreError.invalid("Choose a category.")
             }
             try db.run(
@@ -366,61 +386,80 @@ final class ExpenseStore {
                     .text(transaction.id)
                 ]
             )
-            didMutate()
+
         }
     }
 
     func deleteTransaction(id: String) throws -> Transaction? {
-        try sync {
-            guard let existing = transactionUnlocked(id: id) else { return nil }
+        try mutate {
+            guard let existing = try transactionUnlocked(id: id) else { return nil }
             try db.run("DELETE FROM transactions WHERE id = ?", [.text(id)])
-            didMutate()
+
             return existing
         }
     }
 
     func restore(_ transaction: Transaction) throws {
-        try sync {
+        try mutate {
             try insertTransactionUnlocked(transaction)
-            didMutate()
+
         }
     }
 
     func transaction(id: String) -> Transaction? {
-        sync { transactionUnlocked(id: id) }
+        sync { (try? transactionUnlocked(id: id)) }
     }
 
     func transactions(range: DateRange?, walletID: String?, categoryID: String?, search: String?) -> [Transaction] {
-        sync { transactionsUnlocked(range: range, walletID: walletID, categoryID: categoryID, search: search) }
+        sync { (try? transactionsUnlocked(range: range, walletID: walletID, categoryID: categoryID, search: search)) ?? [] }
     }
 
     func resolvedBudget(walletID: String?, settings: AppSettings) -> Decimal? {
-        sync { resolvedBudgetUnlocked(walletID: walletID, settings: settings) }
+        sync { (try? resolvedBudgetUnlocked(walletID: walletID, settings: settings)) }
     }
 
     func widgetSnapshot(now: Date = Date(), calendar: Calendar = Calendars.expense()) -> WidgetSnapshot {
-        sync { snapshotUnlocked(now: now, calendar: calendar) }
+        (try? checkedWidget(now: now, calendar: calendar)) ?? .placeholder
     }
 
-    func exportArchive(now: Date = Date()) -> TapbookArchive {
-        sync {
-            TapbookArchive(
-                format: TapbookArchive.formatName,
-                version: TapbookArchive.currentVersion,
-                exportedAt: now,
-                settings: settingsUnlocked(),
-                wallets: walletsUnlocked(includeArchived: true),
-                categories: categoriesUnlocked(),
-                transactions: transactionsUnlocked(range: nil, walletID: nil, categoryID: nil, search: nil)
-            )
+    func checkedWidget(now: Date, calendar: Calendar = Calendars.expense()) throws -> WidgetSnapshot {
+        try sync { try snapshotUnlocked(now: now, calendar: calendar) }
+    }
+
+    func checkedRows(range: DateRange?, walletID: String?, categoryID: String?, search: String?) throws -> [Transaction] {
+        try sync { try transactionsUnlocked(range: range, walletID: walletID, categoryID: categoryID, search: search) }
+    }
+
+    func checkedLists() throws -> ([Wallet], [Category], AppSettings, WidgetSnapshot) {
+        try sync {
+            try inTransaction("BEGIN") {
+                try (walletsUnlocked(includeArchived: true), categoriesUnlocked(), settingsUnlocked(),
+                     snapshotUnlocked(now: Date(), calendar: Calendars.expense()))
+            }
         }
     }
 
-    func replace(with archive: TapbookArchive) throws {
+    func checkedSettings() throws -> AppSettings {
+        try sync { try settingsUnlocked() }
+    }
+
+    private func archiveUnlocked(now: Date) throws -> TapbookArchive {
+        TapbookArchive(format: TapbookArchive.formatName, version: TapbookArchive.currentVersion,
+            exportedAt: now, settings: try settingsUnlocked(),
+            wallets: try walletsUnlocked(includeArchived: true), categories: try categoriesUnlocked(),
+            transactions: try transactionsUnlocked(range: nil, walletID: nil, categoryID: nil, search: nil))
+    }
+
+    func checkedArchive(now: Date = Date()) throws -> TapbookArchive {
+        try sync { try inTransaction("BEGIN") { try archiveUnlocked(now: now) } }
+    }
+
+    func replace(with archive: TapbookArchive, beforeReplace: ((TapbookArchive) throws -> Void)? = nil) throws {
         try Self.validate(archive)
         let upgraded = try ArchiveCoding.upgrade(archive)
         try sync {
             try inTransaction {
+                try beforeReplace?(archiveUnlocked(now: Date()))
                 try db.execute("DELETE FROM transactions")
                 try db.execute("DELETE FROM wallets")
                 try db.execute("DELETE FROM categories")
@@ -434,12 +473,11 @@ final class ExpenseStore {
                     try insertTransactionUnlocked(transaction)
                 }
                 try saveSettingsUnlocked(upgraded.settings.normalized())
-                if walletsUnlocked(includeArchived: true).isEmpty {
-                    try seedUnlocked()
-                }
+                try db.execute("DELETE FROM meta WHERE key IN ('intent.key', 'intent.time')")
+
             }
-            didMutate()
         }
+        didMutate()
     }
 
     static func validate(_ archive: TapbookArchive) throws {
@@ -447,6 +485,9 @@ final class ExpenseStore {
             throw StoreError.archive("This file is not a Tapbook backup.")
         }
         try TapbookArchive.checkRestorable(version: archive.version)
+        guard !archive.wallets.isEmpty, !archive.categories.isEmpty else {
+            throw StoreError.archive("Missing wallets or categories.")
+        }
         let walletIDs = archive.wallets.map(\.id)
         let categoryIDs = archive.categories.map(\.id)
         if Set(walletIDs).count != walletIDs.count || Set(categoryIDs).count != categoryIDs.count {
@@ -471,13 +512,13 @@ final class ExpenseStore {
         }
     }
 
-    private func snapshotUnlocked(now: Date, calendar: Calendar) -> WidgetSnapshot {
-        let settings = settingsUnlocked()
+    private func snapshotUnlocked(now: Date, calendar: Calendar) throws -> WidgetSnapshot {
+        let settings = try settingsUnlocked()
         let cycle = BudgetCycle.range(containing: now, startDay: settings.cycleStartDay, calendar: calendar)
         let today = BudgetCycle.dayRange(containing: now, calendar: calendar)
-        let cycleTx = transactionsUnlocked(range: cycle, walletID: nil, categoryID: nil, search: nil)
-        let todayTx = transactionsUnlocked(range: today, walletID: nil, categoryID: nil, search: nil)
-        let budget = resolvedBudgetUnlocked(walletID: nil, settings: settings)
+        let cycleTx = try transactionsUnlocked(range: cycle, walletID: nil, categoryID: nil, search: nil)
+        let todayTx = try transactionsUnlocked(range: today, walletID: nil, categoryID: nil, search: nil)
+        let budget = try resolvedBudgetUnlocked(walletID: nil, settings: settings)
         let summary = Analytics.summarize(
             transactions: cycleTx,
             budget: budget,
@@ -495,13 +536,13 @@ final class ExpenseStore {
         )
     }
 
-    private func resolvedBudgetUnlocked(walletID: String?, settings: AppSettings) -> Decimal? {
+    private func resolvedBudgetUnlocked(walletID: String?, settings: AppSettings) throws -> Decimal? {
         switch settings.budgetScope {
         case .overall:
             guard walletID == nil else { return nil }
             return settings.monthlyBudget
         case .perWallet:
-            let active = walletsUnlocked(includeArchived: false)
+            let active = try walletsUnlocked(includeArchived: false)
             if let walletID {
                 return active.first { $0.id == walletID }?.budgetAmount
             }
@@ -575,27 +616,27 @@ final class ExpenseStore {
         }
     }
 
-    private func walletsUnlocked(includeArchived: Bool) -> [Wallet] {
+    private func walletsUnlocked(includeArchived: Bool) throws -> [Wallet] {
         let sql = includeArchived
             ? "SELECT * FROM wallets ORDER BY sort_order ASC, name ASC"
             : "SELECT * FROM wallets WHERE is_archived = 0 ORDER BY sort_order ASC, name ASC"
-        let rows = (try? db.query(sql)) ?? []
+        let rows = try db.query(sql)
         return rows.map(wallet(from:))
     }
 
-    private func categoriesUnlocked() -> [Category] {
-        let rows = (try? db.query("SELECT * FROM categories ORDER BY sort_order ASC, name ASC")) ?? []
+    private func categoriesUnlocked() throws -> [Category] {
+        let rows = try db.query("SELECT * FROM categories ORDER BY sort_order ASC, name ASC")
         return rows.map(category(from:))
     }
 
-    private func settingsUnlocked() -> AppSettings {
-        guard let text = try? meta("settings"), let data = text.data(using: .utf8) else {
-            return .fresh
+    private func settingsUnlocked() throws -> AppSettings {
+        guard let text = try meta("settings"), let data = text.data(using: .utf8) else {
+            throw StoreError.sqlite("Settings cannot be read. Retry or restore a backup.")
         }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         guard let decoded = try? decoder.decode(CodableSettingsBox.self, from: data) else {
-            return .fresh
+            throw StoreError.sqlite("Settings cannot be read. Retry or restore a backup.")
         }
         return decoded.model
     }
@@ -610,7 +651,7 @@ final class ExpenseStore {
         try setMeta("settings", text)
     }
 
-    private func transactionsUnlocked(range: DateRange?, walletID: String?, categoryID: String?, search: String?) -> [Transaction] {
+    private func transactionsUnlocked(range: DateRange?, walletID: String?, categoryID: String?, search: String?) throws -> [Transaction] {
         var sql = "SELECT * FROM transactions WHERE 1=1"
         var bindings: [SQLiteValue] = []
         if let range {
@@ -634,18 +675,18 @@ final class ExpenseStore {
             bindings.append(.text(pattern))
         }
         sql += " ORDER BY occurred_at DESC, created_at DESC"
-        let rows = (try? db.query(sql, bindings)) ?? []
+        let rows = try db.query(sql, bindings)
         return rows.map(transaction(from:))
     }
 
-    private func transactionUnlocked(id: String) -> Transaction? {
-        let rows = (try? db.query("SELECT * FROM transactions WHERE id = ?", [.text(id)])) ?? []
+    private func transactionUnlocked(id: String) throws -> Transaction? {
+        let rows = try db.query("SELECT * FROM transactions WHERE id = ?", [.text(id)])
         return rows.first.map(transaction(from:))
     }
 
-    private func activeWalletIDUnlocked() -> String? {
-        let settings = settingsUnlocked()
-        let active = walletsUnlocked(includeArchived: false)
+    private func activeWalletIDUnlocked() throws -> String? {
+        let settings = try settingsUnlocked()
+        let active = try walletsUnlocked(includeArchived: false)
         if let last = settings.lastWalletID, active.contains(where: { $0.id == last }) {
             return last
         }
@@ -734,13 +775,13 @@ final class ExpenseStore {
     private func setDefaultUnlocked(id: String) throws {
         try db.execute("UPDATE wallets SET is_default = 0")
         try db.run("UPDATE wallets SET is_default = 1, is_archived = 0 WHERE id = ?", [.text(id)])
-        var settings = settingsUnlocked()
+        var settings = try settingsUnlocked()
         settings.lastWalletID = id
         try saveSettingsUnlocked(settings)
     }
 
     private func ensureDefaultUnlocked() throws {
-        let active = walletsUnlocked(includeArchived: false)
+        let active = try walletsUnlocked(includeArchived: false)
         if active.contains(where: \.isDefault) { return }
         guard let first = active.first else { return }
         try setDefaultUnlocked(id: first.id)
@@ -776,11 +817,18 @@ final class ExpenseStore {
         return Int(rows.first?.int("n") ?? 0)
     }
 
-    private func inTransaction(_ body: () throws -> Void) throws {
-        try db.execute("BEGIN IMMEDIATE")
+    private func mutate<T>(_ body: () throws -> T) throws -> T {
+        let result = try sync { try inTransaction("BEGIN IMMEDIATE", body) }
+        didMutate()
+        return result
+    }
+
+    private func inTransaction<T>(_ begin: String = "BEGIN IMMEDIATE", _ body: () throws -> T) throws -> T {
+        try db.execute(begin)
         do {
-            try body()
+            let result = try body()
             try db.execute("COMMIT")
+            return result
         } catch {
             try? db.execute("ROLLBACK")
             throw error
@@ -940,8 +988,9 @@ enum WidgetLoader {
         let folder = directory ?? StoreLocation.resolve().directory
         let database = folder.appendingPathComponent("tapbook.sqlite")
         if FileManager.default.fileExists(atPath: database.path),
-           let store = try? ExpenseStore(directory: folder, seedIfEmpty: false) {
-            return store.widgetSnapshot(now: now, calendar: calendar)
+           let store = try? ExpenseStore(directory: folder, seedIfEmpty: false),
+           let snapshot = try? store.checkedWidget(now: now, calendar: calendar) {
+            return snapshot
         }
         if directory == nil, let snapshot = KeychainVault.loadSnapshot() {
             return snapshot

@@ -28,6 +28,7 @@ struct SettingsView: View {
     @State private var budgetText = ""
     @State private var importing = false
     @State private var pendingURL: URL?
+    @State private var backupError: String?
     @State private var confirmingRestore = false
     @State private var editingCategory: Category?
     @State private var creatingCategory = false
@@ -86,7 +87,7 @@ struct SettingsView: View {
                             .accessibilityLabel("Edit \(category.name), \(category.emoji)")
                             Button { deletingCategory = category } label: {
                                 Image(systemName: "xmark")
-                                    .font(.system(size: 14, weight: .bold))
+                                    .font(.system(.footnote, weight: .bold))
                                     .foregroundStyle(Theme.destructive)
                                     .frame(width: 44, height: 44).contentShape(Rectangle())
                             }
@@ -102,7 +103,7 @@ struct SettingsView: View {
                     .deleteDisabled(true)
                     Button { creatingCategory = true } label: {
                         Text("+ Add Category")
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(.system(.subheadline, weight: .semibold))
                             .frame(maxWidth: .infinity)
                     }
                 } header: {
@@ -168,7 +169,16 @@ struct SettingsView: View {
                     Button("Export CSV") { shareExport() }
                     NavigationLink("Export a date range", value: SettingsRoute.export)
                     Button("Back up to a file") { shareBackup() }
+                    Text("Before changing certificates or reinstalling, save a copy to iCloud Drive or another folder outside TapBook. Backups contain private financial data.")
+                        .font(.footnote).foregroundStyle(.secondary)
                     Button("Restore from a file") { importing = true }
+                    if FileManager.default.fileExists(atPath: PortablePreferences.recovery.path) {
+                        Button("Undo last restore") {
+                            pendingURL = PortablePreferences.recovery
+                            confirmingRestore = true
+                        }
+                    }
+                    if let backupError { Text(backupError).foregroundStyle(Theme.destructive) }
                 }
                 .listRowBackground(Theme.card)
                 Section("About") {
@@ -244,7 +254,7 @@ struct SettingsView: View {
                 pendingURL = url
                 confirmingRestore = true
             } else if case let .failure(error) = result {
-                model.show(error)
+                backupError = error.localizedDescription
             }
         }
         .alert(
@@ -256,7 +266,7 @@ struct SettingsView: View {
                 do {
                     try model.restore(from: pendingURL)
                 } catch {
-                    model.show(error)
+                    backupError = error.localizedDescription
                 }
             }
             Button("Cancel", role: .cancel) {}
@@ -382,7 +392,7 @@ struct SettingsView: View {
         do {
             SharePresenter.present(try model.makeBackup())
         } catch {
-            model.show(error)
+            backupError = error.localizedDescription
         }
     }
 }

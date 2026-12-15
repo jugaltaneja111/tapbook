@@ -121,6 +121,7 @@ struct TapbookArchive: Equatable {
     var wallets: [Wallet]
     var categories: [Category]
     var transactions: [Transaction]
+    var personalisation: Data? = nil
 
     static let formatName = "tapbook"
     /// The format this build writes. When the format changes, raise this and add an upgrade
@@ -372,6 +373,7 @@ private struct CodableArchive: Codable {
     var wallets: [CodableWallet]
     var categories: [CodableCategory]
     var transactions: [CodableTransaction]
+    var personalisation: Data?
 
     init(_ archive: TapbookArchive) {
         format = archive.format
@@ -381,6 +383,7 @@ private struct CodableArchive: Codable {
         wallets = archive.wallets.map(CodableWallet.init)
         categories = archive.categories.map(CodableCategory.init)
         transactions = archive.transactions.map(CodableTransaction.init)
+        personalisation = archive.personalisation
     }
 
     var model: TapbookArchive {
@@ -391,7 +394,8 @@ private struct CodableArchive: Codable {
             settings: settings.model,
             wallets: wallets.map(\.model),
             categories: categories.map(\.model),
-            transactions: transactions.map(\.model)
+            transactions: transactions.map(\.model),
+            personalisation: personalisation
         )
     }
 }

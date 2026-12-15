@@ -17,7 +17,13 @@ struct BannerState: Equatable, Identifiable {
 
 @Observable
 final class AppModel {
-    private let store: ExpenseStore?
+    private var store: ExpenseStore?
+    @ObservationIgnored private var cache = [Query: [Transaction]]()
+    private struct Query: Hashable {
+        let start, end: Date?
+        let wallet, category, search: String?
+    }
+    var restoreID = UUID()
     var storage: StorageReport
     var activeWallets: [Wallet] = []
     var allWallets: [Wallet] = []
@@ -32,6 +38,7 @@ final class AppModel {
     var logSeed = LogSeed()
     var logSeedID = UUID()
     var loadError: String?
+    var canRecover: Bool { store == nil && !StoreContinuity.exists(StoreLocation.resolve().directory) }
     var favouritePicker = false
     private var undoAddition: Transaction?
     private var undoTransaction: Transaction?
@@ -39,38 +46,49 @@ final class AppModel {
     private var lastAutoSaveAt: Date?
 
     init() {
-        let location = StoreLocation.resolve()
-        if let opened = try? StoreHub.openShared() {
-            store = opened
-            storage = StoreSync.status(for: location)
-            loadError = nil
-        } else if let opened = try? ExpenseStore(directory: StoreLocation.sandboxDirectory()) {
-            store = opened
-            storage = StorageReport(mode: .local, groupID: nil)
-            loadError = nil
-        } else {
-            store = nil
-            storage = StorageReport(mode: .local, groupID: nil)
-            loadError = "Tapbook couldn't open a folder to save expenses."
-        }
-        if store != nil {
-            StoreHub.onMutation = { [weak self] in
-                self?.reload()
-            }
+        storage = StorageReport(mode: .local, groupID: nil)
+        retry()
+    }
+
+    func retry() {
+        do {
+            store = try StoreHub.openShared()
+            storage = StoreSync.status(for: StoreLocation.resolve())
+            StoreHub.onMutation = { [weak self] in self?.reload() }
             reload()
-        }
+        } catch { loadError = error.localizedDescription }
     }
 
     func reload() {
         guard let store else { return }
-        allWallets = store.wallets(includeArchived: true)
-        activeWallets = allWallets.filter { !$0.isArchived }
-        categories = store.categories()
-        settings = store.settings()
-        let snapshot = store.widgetSnapshot(now: Date(), calendar: Calendars.expense())
-        StoreSync.publish(snapshot)
-        publishOptions()
-        revision += 1
+        do {
+            let (wallets, groups, preferences, snapshot) = try store.checkedLists()
+            cache.removeAll()
+            allWallets = wallets
+            activeWallets = wallets.filter { !$0.isArchived }
+            categories = groups
+            settings = preferences
+            loadError = nil
+            StoreSync.publish(snapshot)
+            publishOptions()
+            revision += 1
+        } catch { loadError = error.localizedDescription }
+    }
+
+    private func rows(_ range: DateRange?, _ wallet: String?, _ category: String?, _ search: String?) -> [Transaction] {
+        let _ = revision
+        let key = Query(start: range?.start, end: range?.end, wallet: wallet, category: category, search: search)
+        if let hit = cache[key] { return hit }
+        guard let store else { return [] }
+        do {
+            let result = try store.checkedRows(range: range, walletID: wallet, categoryID: category, search: search)
+            if cache.count >= 12 { cache.removeAll() }
+            cache[key] = result
+            return result
+        } catch {
+            DispatchQueue.main.async { [weak self] in self?.loadError = error.localizedDescription }
+            return []
+        }
     }
 
     func publishOptions() {
@@ -145,13 +163,12 @@ final class AppModel {
     }
 
     func history(scope: HistoryScope, walletID: String?, search: String, now: Date = Date()) -> [Transaction] {
-        guard let store else { return [] }
         let range = scope.range(now: now, startDay: settings.cycleStartDay, calendar: Calendars.expense())
-        return store.transactions(range: range, walletID: walletID, categoryID: nil, search: search)
+        return rows(range, walletID, nil, search)
     }
 
     func transactions(in range: DateRange, walletID: String?, categoryID: String?) -> [Transaction] {
-        store?.transactions(range: range, walletID: walletID, categoryID: categoryID, search: nil) ?? []
+        rows(range, walletID, categoryID, nil)
     }
 
     func analytics(period: AnalyticsPeriod, walletID: String?, now: Date = Date()) -> AnalyticsSnapshot {
@@ -162,8 +179,16 @@ final class AppModel {
             now: now,
             calendar: calendar
         )
-        let transactions = store?.transactions(range: window, walletID: walletID, categoryID: nil, search: nil) ?? []
-        let budget = store?.resolvedBudget(walletID: walletID, settings: settings)
+        let transactions = rows(window, walletID, nil, nil)
+        let budget: Decimal?
+        if settings.budgetScope == .overall {
+            budget = walletID == nil ? settings.monthlyBudget : nil
+        } else if let walletID {
+            budget = activeWallets.first { $0.id == walletID }?.budgetAmount
+        } else {
+            let amounts = activeWallets.compactMap(\.budgetAmount)
+            budget = amounts.isEmpty ? nil : amounts.reduce(0, +)
+        }
         return Analytics.snapshot(
             period: period,
             transactions: transactions,
@@ -191,7 +216,6 @@ final class AppModel {
         guard let store else { return }
         do {
             try store.save(settings: settings)
-            reload()
         } catch {
             show(error)
         }
@@ -202,7 +226,6 @@ final class AppModel {
         guard let store else { throw StoreError.invalid("Tapbook isn't ready.") }
         let transaction = try store.addTransaction(draft)
         let name = categories.first { $0.id == draft.categoryID }?.name ?? "expense"
-        reload()
         undoAddition = store.transaction(id: transaction.id)
         let formatted = UserDefaults.standard.bool(forKey: "mask") ? "••••" : MoneyFormat.currency(transaction.amount, code: settings.currencyCode)
         let title = transaction.isCredit ? "Credit saved" : "Saved"
@@ -213,16 +236,19 @@ final class AppModel {
     func update(_ transaction: Transaction) throws {
         guard let store else { throw StoreError.invalid("Tapbook isn't ready.") }
         try store.updateTransaction(transaction)
-        reload()
         banner = BannerState(message: "Expense updated", canUndo: false)
     }
 
     func deleteTransaction(id: String) {
-        guard let store, let removed = try? store.deleteTransaction(id: id) else { return }
+        guard let store else { return }
+        let removed: Transaction
+        do {
+            guard let item = try store.deleteTransaction(id: id) else { return }
+            removed = item
+        } catch { show(error); return }
         undoAddition = nil
         undoTransaction = removed
         banner = BannerState(message: "Expense deleted", canUndo: true)
-        reload()
     }
 
     func undoDelete() {
@@ -232,7 +258,6 @@ final class AppModel {
             guard store.transaction(id: item.id) == item else { dismissBanner(); return }
             do {
                 _ = try store.deleteTransaction(id: item.id)
-                reload()
                 banner = BannerState(message: "Save undone", canUndo: false)
             } catch { show(error) }
             return
@@ -241,74 +266,63 @@ final class AppModel {
         do { try store.restore(transaction) } catch { show(error); return }
         undoTransaction = nil
         banner = BannerState(message: "Restored", canUndo: false)
-        reload()
     }
 
     func addWallet(name: String, emoji: String, colorHex: String, budget: Decimal?) throws {
         guard let store else { throw StoreError.invalid("Tapbook isn't ready.") }
         _ = try store.addWallet(name: name, emoji: emoji, colorHex: colorHex, budget: budget)
-        reload()
     }
 
     func updateWallet(_ wallet: Wallet) throws {
         guard let store else { throw StoreError.invalid("Tapbook isn't ready.") }
         try store.updateWallet(wallet)
-        reload()
     }
 
     func reorderWallets(_ ids: [String]) {
         guard let store else { return }
-        try? store.reorderWallets(ids: ids)
-        reload()
+        do { try store.reorderWallets(ids: ids) } catch { show(error) }
     }
 
     func setDefaultWallet(_ id: String) {
         guard let store else { return }
-        try? store.setDefaultWallet(id: id)
-        reload()
+        do { try store.setDefaultWallet(id: id) } catch { show(error) }
     }
 
     func setWalletArchived(id: String, archived: Bool) throws {
         guard let store else { throw StoreError.invalid("Tapbook isn't ready.") }
         try store.setWalletArchived(id: id, archived: archived)
-        reload()
     }
 
     func deleteWallet(id: String) throws {
         guard let store else { throw StoreError.invalid("Tapbook isn't ready.") }
         try store.deleteWallet(id: id)
-        reload()
     }
 
     func addCategory(name: String, emoji: String, colorHex: String) throws {
         guard let store else { throw StoreError.invalid("Tapbook isn't ready.") }
         _ = try store.addCategory(name: name, emoji: emoji, colorHex: colorHex)
-        reload()
     }
 
     func updateCategory(_ category: Category) throws {
         guard let store else { throw StoreError.invalid("Tapbook isn't ready.") }
         try store.updateCategory(category)
-        reload()
     }
 
     func reorderCategories(_ ids: [String]) {
         guard let store else { return }
-        try? store.reorderCategories(ids: ids)
-        reload()
+        do { try store.reorderCategories(ids: ids) } catch { show(error) }
     }
 
     func deleteCategory(id: String) throws {
         guard let store else { throw StoreError.invalid("Tapbook isn't ready.") }
         try store.deleteCategory(id: id)
-        reload()
     }
 
     func makeCSV(span: ExportSpan, now: Date = Date()) throws -> URL {
         guard let store else { throw StoreError.invalid("Tapbook isn't ready.") }
         let calendar = Calendars.expense()
         let range = span.range(now: now, startDay: settings.cycleStartDay, calendar: calendar)
-        let rows = store.transactions(range: range, walletID: nil, categoryID: nil, search: nil)
+        let rows = try store.checkedRows(range: range, walletID: nil, categoryID: nil, search: nil)
         let csv = CSVExporter.render(
             transactions: rows,
             wallets: allWallets,
@@ -321,18 +335,20 @@ final class AppModel {
 
     func makeBackup() throws -> URL {
         guard let store else { throw StoreError.invalid("Tapbook isn't ready.") }
-        let data = try ArchiveCoding.encode(store.exportArchive())
-        return try ExportFiles.write(data: data, name: "Tapbook.tapbook")
+        let data = try PortablePreferences.backup(store)
+        return try ExportFiles.write(data: data, name: "Tapbook-\(Int(Date().timeIntervalSince1970)).tapbook")
     }
 
     func restore(from url: URL) throws {
-        guard let store else { throw StoreError.invalid("Tapbook isn't ready.") }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let data = try Data(contentsOf: url)
-        let archive = try ArchiveCoding.decode(data)
-        try store.replace(with: archive)
-        reload()
+        try PortablePreferences.restore(data, store: store)
+        showingSettings = false
+        undoAddition = nil
+        undoTransaction = nil
+        restoreID = UUID()
+        if store == nil { retry() }
         banner = BannerState(message: "Backup restored", canUndo: false)
     }
 
