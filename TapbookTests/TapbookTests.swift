@@ -168,6 +168,19 @@ final class TapbookTests: XCTestCase {
         XCTAssertTrue(store.wallets(includeArchived: true).contains { $0.id == custom.id && $0.isArchived && $0.name == "Old trips" })
     }
 
+    func testWalletOrderSurvivesReopeningWithoutChangingDefault() throws {
+        let store = try makeStore()
+        let travel = try store.addWallet(name: "Travel", emoji: "✈️", colorHex: "4C8DFF", budget: 250)
+        let initial = store.wallets(includeArchived: true)
+        let expected = [travel.id] + initial.map(\.id).filter { $0 != travel.id }
+        try store.reorderWallets(ids: expected)
+        let reopened = try ExpenseStore(directory: store.directory)
+        XCTAssertEqual(reopened.wallets(includeArchived: true).map(\.id), expected)
+        XCTAssertEqual(reopened.wallets(includeArchived: false).map(\.id), expected)
+        XCTAssertEqual(reopened.wallets(includeArchived: false).first(where: { $0.isDefault })?.id,
+                       initial.first(where: { $0.isDefault })?.id)
+    }
+
     func testWalletCRUDReorderArchiveDeleteAndDefault() throws {
         let store = try makeStore()
         let created = try store.addWallet(name: "  Travel  ", emoji: "✈️", colorHex: "#4C8DFF", budget: 250)

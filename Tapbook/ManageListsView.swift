@@ -6,7 +6,8 @@ struct WalletListView: View {
     @Environment(\.colorScheme) private var scheme
     @AppStorage("mask") private var mask = false
     @State private var editor: Editor?
-    @State private var reordering = false
+    @State private var editMode: EditMode = .inactive
+    private var reordering: Bool { editMode == .active }
 
     private enum Editor: Identifiable {
         case new
@@ -28,44 +29,48 @@ struct WalletListView: View {
     private var background: Color { scheme == .dark ? .black : Theme.background }
 
     var body: some View {
-        List {
-            Section {
-                if reordering {
-                    ForEach(model.allWallets) { wallet in
+        VStack(spacing: 0) {
+            if model.allWallets.count > 1 {
+                HStack {
+                    Text(reordering ? "Drag the handles" : "Tap to edit")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    Spacer()
+                    Button {
+                        withAnimation { editMode = reordering ? .inactive : .active }
+                    } label: {
+                        Label(reordering ? "Done" : "Reorder",
+                              systemImage: reordering ? "checkmark" : "arrow.up.arrow.down")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(minHeight: 44)
+                    }
+                    .foregroundStyle(Theme.accent)
+                }
+                .padding(.horizontal, 20)
+            }
+            List {
+                ForEach(model.allWallets) { wallet in
+                    if reordering {
                         walletRow(wallet)
-                    }
-                    .onMove { indices, destination in
-                        var ids = model.allWallets.map(\.id)
-                        ids.move(fromOffsets: indices, toOffset: destination)
-                        model.reorderWallets(ids)
-                    }
-                } else {
-                    ForEach(model.allWallets) { wallet in
+                    } else {
                         Button { editor = .existing(wallet) } label: {
                             walletRow(wallet)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityHint("Edit wallet name, icon and budget")
+                        .accessibilityHint("Tap to edit or touch and hold to reorder")
                     }
                 }
-            } header: {
-                HStack {
-                    Text(reordering ? "Drag to reorder" : "Tap to edit")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                    Spacer()
-                    if model.allWallets.count > 1 {
-                        Button(reordering ? "Done" : "Reorder") { reordering.toggle() }
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Theme.accent)
-                            .frame(minHeight: 44)
-                    }
-                }.textCase(nil)
+                .onMove { indices, destination in
+                    var ids = model.allWallets.map(\.id)
+                    ids.move(fromOffsets: indices, toOffset: destination)
+                    model.reorderWallets(ids)
+                }
+                .listRowInsets(EdgeInsets(top: 2, leading: 20, bottom: 2, trailing: 20))
+                .listRowBackground(Color.clear)
             }
-            .listRowInsets(EdgeInsets(top: 2, leading: 20, bottom: 2, trailing: 20))
-            .listRowBackground(Color.clear)
+            .environment(\.editMode, $editMode)
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
         .background(background.ignoresSafeArea())
         .toolbarBackground(background, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
@@ -82,7 +87,6 @@ struct WalletListView: View {
                     .disabled(reordering)
             }
         }
-        .environment(\.editMode, .constant(reordering ? .active : .inactive))
         .sheet(item: $editor) { route in
             WalletEditor(wallet: route.wallet).environment(model)
         }
