@@ -26,10 +26,7 @@ struct SettingsView: View {
     @AppStorage("tapbook.calc") private var calculator = false
     @AppStorage("tapbook.ring") private var showRing = false
     @State private var budgetText = ""
-    @State private var importing = false
-    @State private var pendingURL: URL?
     @State private var backupError: String?
-    @State private var confirmingRestore = false
     @State private var editingCategory: Category?
     @State private var creatingCategory = false
     @State private var deletingCategory: Category?
@@ -171,13 +168,7 @@ struct SettingsView: View {
                     Button("Back up to a file") { shareBackup() }
                     Text("Before changing certificates or reinstalling, save a copy to iCloud Drive or another folder outside TapBook. Backups contain private financial data.")
                         .font(.footnote).foregroundStyle(.secondary)
-                    Button("Restore from a file") { importing = true }
-                    if FileManager.default.fileExists(atPath: PortablePreferences.recovery.path) {
-                        Button("Undo last restore") {
-                            pendingURL = PortablePreferences.recovery
-                            confirmingRestore = true
-                        }
-                    }
+                    BackupRestoreControls(recovering: false)
                     if let backupError { Text(backupError).foregroundStyle(Theme.destructive) }
                 }
                 .listRowBackground(Theme.card)
@@ -248,28 +239,6 @@ struct SettingsView: View {
         }
         .onAppear {
             budgetText = model.settings.monthlyBudget.map(DecimalCoding.encode) ?? ""
-        }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.tapbookArchive, .json, .data]) { result in
-            if case let .success(url) = result {
-                pendingURL = url
-                confirmingRestore = true
-            } else if case let .failure(error) = result {
-                backupError = error.localizedDescription
-            }
-        }
-        .alert(
-            "Replace everything in Tapbook with this backup?",
-            isPresented: $confirmingRestore
-        ) {
-            Button("Replace", role: .destructive) {
-                guard let pendingURL else { return }
-                do {
-                    try model.restore(from: pendingURL)
-                } catch {
-                    backupError = error.localizedDescription
-                }
-            }
-            Button("Cancel", role: .cancel) {}
         }
     }
 
@@ -605,5 +574,97 @@ private struct BookPreferences: View {
             Text("Face ID, Touch ID or passcode protects the app. Shortcuts can still log expenses. The app switcher is covered automatically. Today shows spending less credits across all wallets. Widget amounts can be visible on your Home or Lock Screen after refresh.")
         }
         .alert("Device authentication was unsuccessful", isPresented: $error) { Button("OK") {} }
+    }
+}
+
+
+// Import a copy while Files still owns the provider URL. Present review inline
+// so dismissal of the document picker never competes with a second modal.
+private struct BackupPicker: UIViewControllerRepresentable {
+    let selected: (URL?) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(selected) }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data], asCopy: true)
+        picker.allowsMultipleSelection = false
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ picker: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let selected: (URL?) -> Void
+        init(_ selected: @escaping (URL?) -> Void) { self.selected = selected }
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            selected(urls.first)
+        }
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { selected(nil) }
+    }
+}
+
+struct BackupRestoreControls: View {
+    @Environment(AppModel.self) private var model
+    let recovering: Bool
+    @State private var picking = false
+    @State private var confirming = false
+    @State private var selection: BackupSelection?
+    @State private var problem: String?
+    @State private var reading = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if reading {
+                ProgressView("Checking backup…")
+            } else if let selection {
+                Text(selection.name).font(.headline)
+                Text("\(selection.entries) entries · \(selection.exportedAt.formatted())")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                Button("Restore this backup", role: .destructive) { confirming = true }
+                Button("Cancel") { self.selection = nil; problem = nil }
+            } else {
+                Button(recovering ? "Choose recovery backup" : "Restore from a file") {
+                    problem = nil
+                    picking = true
+                }
+                if !recovering && FileManager.default.fileExists(atPath: PortablePreferences.recovery.path) {
+                    Button("Undo last restore") { read(PortablePreferences.recovery) }
+                }
+            }
+            if let problem { Text(problem).font(.callout).foregroundStyle(Theme.destructive) }
+        }
+        .buttonStyle(.borderless)
+        .sheet(isPresented: $picking) {
+            BackupPicker { url in
+                picking = false
+                if let url { read(url) }
+            }
+        }
+        .alert(recovering ? "Restore into empty storage?" : "Replace current TapBook data?", isPresented: $confirming) {
+            Button("Restore", role: .destructive) {
+                guard let selection else { return }
+                do { try model.restore(selection) }
+                catch { problem = error.localizedDescription }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(recovering ? "This will import the selected backup." : "TapBook will save a local safety copy first.")
+        }
+    }
+
+    private func read(_ url: URL) {
+        problem = nil
+        reading = true
+        Task { @MainActor in
+            defer { reading = false }
+            do {
+                selection = try await Task.detached(priority: .userInitiated) {
+                    try BackupSelection(file: url)
+                }.value
+            } catch {
+                problem = "Couldn’t read \(url.lastPathComponent). \(error.localizedDescription) Choose a downloaded .tapbook backup."
+            }
+        }
     }
 }

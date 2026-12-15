@@ -42,7 +42,6 @@ struct TapbookApp: App {
 }
 
 struct RootView: View {
-    @State private var importingRecovery = false
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -58,12 +57,8 @@ struct RootView: View {
                         .foregroundStyle(Theme.secondary)
                     Button("Retry") { model.retry() }
                     if model.canRecover {
-                        Button("Restore backup into empty storage") { importingRecovery = true }
+                        BackupRestoreControls(recovering: true)
                     }
-                }
-                .fileImporter(isPresented: $importingRecovery, allowedContentTypes: [.tapbookArchive, .json, .data]) { result in
-                    do { try model.restore(from: result.get()) }
-                    catch { model.loadError = error.localizedDescription }
                 }
                 .padding(24)
             } else {

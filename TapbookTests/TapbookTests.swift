@@ -1213,6 +1213,27 @@ final class TapbookTests: XCTestCase {
         XCTAssertEqual(LogLink.parse(link)?.note, "C++ %20")
     }
 
+    func testSelectionKeepsReviewedBytesWhenFilesCopyDisappears() throws {
+        let store = try makeStore()
+        _ = try store.addTransaction(sample(amount: 99, date: Date()))
+        let data = try ArchiveCoding.encode(store.checkedArchive())
+        let url = try ExportFiles.write(data: data, name: "Saved copy.tapbook", directory: scratch())
+        let selection = try BackupSelection(file: url)
+        try FileManager.default.removeItem(at: url)
+        XCTAssertEqual(selection.entries, 1)
+        XCTAssertEqual(selection.name, "Saved copy.tapbook")
+        XCTAssertEqual(selection.data, data)
+        XCTAssertThrowsError(try BackupSelection(file: url))
+    }
+
+    func testSelectionRejectsInvalidFilesWithoutChangingData() throws {
+        let store = try makeStore()
+        let tx = try store.addTransaction(sample(amount: 45, date: Date()))
+        let url = try ExportFiles.write(data: Data("not a backup".utf8), name: "Bad.tapbook", directory: scratch())
+        XCTAssertThrowsError(try BackupSelection(file: url))
+        XCTAssertNotNil(store.transaction(id: tx.id))
+    }
+
     private func makeStore() throws -> ExpenseStore {
         try ExpenseStore(directory: scratch())
     }

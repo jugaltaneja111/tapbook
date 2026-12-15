@@ -87,3 +87,23 @@ struct PortablePreferences: Codable {
         }
     }
 }
+
+struct BackupSelection {
+    let name: String
+    let data: Data
+    let entries: Int
+    let exportedAt: Date
+
+    init(file: URL) throws {
+        let bytes = try Data(contentsOf: file, options: .uncached)
+        let archive = try ArchiveCoding.decode(bytes)
+        try ExpenseStore.validate(archive)
+        if let payload = archive.personalisation {
+            _ = try JSONDecoder().decode(PortablePreferences.self, from: payload)
+        }
+        name = file.lastPathComponent
+        data = bytes
+        entries = archive.transactions.count
+        exportedAt = archive.exportedAt
+    }
+}

@@ -339,11 +339,8 @@ final class AppModel {
         return try ExportFiles.write(data: data, name: "Tapbook-\(Int(Date().timeIntervalSince1970)).tapbook")
     }
 
-    func restore(from url: URL) throws {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let data = try Data(contentsOf: url)
-        try PortablePreferences.restore(data, store: store)
+    func restore(_ selection: BackupSelection) throws {
+        try PortablePreferences.restore(selection.data, store: store)
         showingSettings = false
         undoAddition = nil
         undoTransaction = nil
