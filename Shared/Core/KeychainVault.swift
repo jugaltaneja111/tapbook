@@ -286,7 +286,7 @@ enum StoreContinuity {
         }
         for (table, count) in [("transactions", archive.transactions.count),
                                ("wallets", archive.wallets.count), ("categories", archive.categories.count)] {
-            let rows = try check.query("SELECT COUNT(*) AS n FROM \(table)")
+            let rows = try check.query("SELECT COUNT(*) AS n FROM \(table) WHERE deleted_at IS NULL")
             guard rows.first?.int("n") == Int64(count) else {
                 throw StoreError.sqlite("The recovered record count does not match.")
             }

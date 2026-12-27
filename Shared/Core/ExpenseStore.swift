@@ -53,6 +53,67 @@ final class ExpenseStore {
         "CREATE INDEX IF NOT EXISTS idx_tx_category ON transactions(category_id)"
     ]
 
+    /// Schema 3 gets TapBook ready for cloud sync. Rows are hidden with `deleted_at` instead of
+    /// being removed, wallets and categories get a change time, and every local change is noted in
+    /// `sync_outbox` by triggers inside the same SQLite transaction as the change itself. While
+    /// `meta.sync.applying` is set (rows arriving from the cloud), the triggers stay quiet.
+    static let syncTriggerStatements: [String] = {
+        let quiet = "(SELECT value FROM meta WHERE key = 'sync.applying') IS NULL"
+        let now = "((julianday('now') - 2440587.5) * 86400.0)"
+        var statements: [String] = []
+        let tables: [(String, String)] = [
+            ("wallets", "NEW.name IS NOT OLD.name OR NEW.emoji IS NOT OLD.emoji OR NEW.color_hex IS NOT OLD.color_hex OR NEW.sort_order IS NOT OLD.sort_order OR NEW.is_archived IS NOT OLD.is_archived OR NEW.is_default IS NOT OLD.is_default OR NEW.budget_amount IS NOT OLD.budget_amount OR NEW.deleted_at IS NOT OLD.deleted_at"),
+            ("categories", "NEW.name IS NOT OLD.name OR NEW.emoji IS NOT OLD.emoji OR NEW.color_hex IS NOT OLD.color_hex OR NEW.sort_order IS NOT OLD.sort_order OR NEW.deleted_at IS NOT OLD.deleted_at"),
+            ("transactions", "NEW.wallet_id IS NOT OLD.wallet_id OR NEW.category_id IS NOT OLD.category_id OR NEW.amount IS NOT OLD.amount OR NEW.is_credit IS NOT OLD.is_credit OR NEW.note IS NOT OLD.note OR NEW.occurred_at IS NOT OLD.occurred_at OR NEW.source IS NOT OLD.source OR NEW.deleted_at IS NOT OLD.deleted_at")
+        ]
+        for (table, changed) in tables {
+            statements.append("""
+            CREATE TRIGGER IF NOT EXISTS sync_\(table)_insert AFTER INSERT ON \(table)
+            WHEN \(quiet)
+            BEGIN
+              INSERT OR REPLACE INTO sync_outbox (entity, row_id, changed_at) VALUES ('\(table)', NEW.id, \(now));
+            END
+            """)
+            statements.append("""
+            CREATE TRIGGER IF NOT EXISTS sync_\(table)_update AFTER UPDATE ON \(table)
+            WHEN \(quiet) AND (\(changed))
+            BEGIN
+              UPDATE \(table) SET updated_at = \(now) WHERE id = NEW.id AND updated_at = OLD.updated_at;
+              INSERT OR REPLACE INTO sync_outbox (entity, row_id, changed_at) VALUES ('\(table)', NEW.id, \(now));
+            END
+            """)
+            statements.append("""
+            CREATE TRIGGER IF NOT EXISTS sync_\(table)_delete AFTER DELETE ON \(table)
+            WHEN \(quiet)
+            BEGIN
+              INSERT OR REPLACE INTO sync_outbox (entity, row_id, changed_at) VALUES ('\(table)', OLD.id, \(now));
+            END
+            """)
+        }
+        // Only the settings that sync count: the last wallet used belongs to each device.
+        // A settings value that isn't valid JSON is compared as text, so a damaged row never
+        // makes the write itself fail.
+        let settingsFields = ["currencyCode", "monthlyBudget", "cycleStartDay", "budgetScope"]
+            .map { "json_extract(NEW.value, '$.\($0)') IS NOT json_extract(OLD.value, '$.\($0)')" }
+            .joined(separator: " OR ")
+        let settingsChanged = "CASE WHEN json_valid(NEW.value) AND json_valid(OLD.value) THEN (\(settingsFields)) ELSE NEW.value IS NOT OLD.value END"
+        statements.append("""
+        CREATE TRIGGER IF NOT EXISTS sync_settings_insert AFTER INSERT ON meta
+        WHEN NEW.key = 'settings' AND \(quiet)
+        BEGIN
+          INSERT OR REPLACE INTO sync_outbox (entity, row_id, changed_at) VALUES ('settings', 'settings', \(now));
+        END
+        """)
+        statements.append("""
+        CREATE TRIGGER IF NOT EXISTS sync_settings_update AFTER UPDATE ON meta
+        WHEN NEW.key = 'settings' AND \(quiet) AND (\(settingsChanged))
+        BEGIN
+          INSERT OR REPLACE INTO sync_outbox (entity, row_id, changed_at) VALUES ('settings', 'settings', \(now));
+        END
+        """)
+        return statements
+    }()
+
     init(directory: URL, seedIfEmpty: Bool = true) throws {
         self.directory = directory
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -62,7 +123,7 @@ final class ExpenseStore {
             try migrate()
             if seedIfEmpty, try walletsUnlocked(includeArchived: true).isEmpty {
                 guard try meta("settings") == nil, try categoriesUnlocked().isEmpty,
-                      try count("SELECT COUNT(*) AS n FROM transactions", []) == 0 else {
+                      try count("SELECT COUNT(*) AS n FROM transactions WHERE deleted_at IS NULL", []) == 0 else {
                     throw StoreError.sqlite("Incomplete database. Restore a backup before continuing.")
                 }
                 try seedUnlocked()
@@ -130,7 +191,7 @@ final class ExpenseStore {
                 budgetAmount: Self.cleanBudget(budget),
                 createdAt: now
             )
-            try insertWalletUnlocked(wallet)
+            try insertWalletUnlocked(wallet, updatedAt: now)
             try ensureDefaultUnlocked()
 
             return try walletsUnlocked(includeArchived: true).first { $0.id == wallet.id } ?? wallet
@@ -220,11 +281,11 @@ final class ExpenseStore {
             if remainingActive.isEmpty {
                 throw StoreError.invalid("Keep at least one wallet.")
             }
-            let count = try count("SELECT COUNT(*) AS n FROM transactions WHERE wallet_id = ?", [.text(id)])
+            let count = try count("SELECT COUNT(*) AS n FROM transactions WHERE wallet_id = ? AND deleted_at IS NULL", [.text(id)])
             if count > 0 {
                 throw StoreError.inUse("This wallet has expenses. Archive it, or delete those expenses first.")
             }
-            try db.run("DELETE FROM wallets WHERE id = ?", [.text(id)])
+            try softDeleteUnlocked("wallets", id: id)
             try ensureDefaultUnlocked()
 
         }
@@ -240,7 +301,7 @@ final class ExpenseStore {
                 sortOrder: try categoriesUnlocked().count,
                 createdAt: now
             )
-            try insertCategoryUnlocked(category)
+            try insertCategoryUnlocked(category, updatedAt: now)
 
             return category
         }
@@ -296,11 +357,11 @@ final class ExpenseStore {
             if all.count <= 1 {
                 throw StoreError.invalid("Keep at least one category.")
             }
-            let count = try count("SELECT COUNT(*) AS n FROM transactions WHERE category_id = ?", [.text(id)])
+            let count = try count("SELECT COUNT(*) AS n FROM transactions WHERE category_id = ? AND deleted_at IS NULL", [.text(id)])
             if count > 0 {
                 throw StoreError.inUse("This category has expenses. Move or delete them first.")
             }
-            try db.run("DELETE FROM categories WHERE id = ?", [.text(id)])
+            try softDeleteUnlocked("categories", id: id)
 
         }
     }
@@ -393,15 +454,17 @@ final class ExpenseStore {
     func deleteTransaction(id: String) throws -> Transaction? {
         try mutate {
             guard let existing = try transactionUnlocked(id: id) else { return nil }
-            try db.run("DELETE FROM transactions WHERE id = ?", [.text(id)])
+            try softDeleteUnlocked("transactions", id: id)
 
             return existing
         }
     }
 
-    func restore(_ transaction: Transaction) throws {
+    func restore(_ transaction: Transaction, now: Date = Date()) throws {
         try mutate {
-            try insertTransactionUnlocked(transaction)
+            var restored = transaction
+            restored.updatedAt = max(transaction.updatedAt, now)
+            try insertTransactionUnlocked(restored)
 
         }
     }
@@ -439,6 +502,35 @@ final class ExpenseStore {
         }
     }
 
+    /// Local changes not yet sent to the cloud, oldest first.
+    func pendingSyncChanges(limit: Int = 500) throws -> [SyncChange] {
+        try sync {
+            let rows = try db.query(
+                "SELECT entity, row_id, changed_at FROM sync_outbox ORDER BY changed_at ASC, entity ASC, row_id ASC LIMIT ?",
+                [.int(Int64(max(1, limit)))]
+            )
+            return rows.compactMap { (row: SQLiteRow) -> SyncChange? in
+                guard let entity = SyncEntity(rawValue: row.text("entity")) else { return nil }
+                return SyncChange(entity: entity, rowID: row.text("row_id"), changedAt: row.double("changed_at"))
+            }
+        }
+    }
+
+    /// Clears changes the cloud accepted. A row changed again since it was read stays listed.
+    func clearSyncChanges(_ changes: [SyncChange]) throws {
+        guard !changes.isEmpty else { return }
+        try sync {
+            try inTransaction {
+                for change in changes {
+                    try db.run(
+                        "DELETE FROM sync_outbox WHERE entity = ? AND row_id = ? AND changed_at <= ?",
+                        [.text(change.entity.rawValue), .text(change.rowID), .double(change.changedAt)]
+                    )
+                }
+            }
+        }
+    }
+
     func checkedSettings() throws -> AppSettings {
         try sync { try settingsUnlocked() }
     }
@@ -465,17 +557,25 @@ final class ExpenseStore {
         try sync {
             try inTransaction {
                 try beforeReplace?(archiveUnlocked(now: Date()))
-                try db.execute("DELETE FROM transactions")
-                try db.execute("DELETE FROM wallets")
-                try db.execute("DELETE FROM categories")
+                // Rows are hidden rather than removed, so another device hears about each one.
+                // The backup's rows are written as the newest copy, so the restore wins everywhere.
+                let now = Date()
+                for table in ["transactions", "wallets", "categories"] {
+                    try db.run(
+                        "UPDATE \(table) SET deleted_at = ?, updated_at = ? WHERE deleted_at IS NULL",
+                        [.double(now.timeIntervalSince1970), .double(now.timeIntervalSince1970)]
+                    )
+                }
                 for wallet in upgraded.wallets {
-                    try insertWalletUnlocked(wallet)
+                    try insertWalletUnlocked(wallet, updatedAt: now)
                 }
                 for category in upgraded.categories {
-                    try insertCategoryUnlocked(category)
+                    try insertCategoryUnlocked(category, updatedAt: now)
                 }
                 for transaction in upgraded.transactions {
-                    try insertTransactionUnlocked(transaction)
+                    var fresh = transaction
+                    fresh.updatedAt = max(transaction.updatedAt, now)
+                    try insertTransactionUnlocked(fresh)
                 }
                 try saveSettingsUnlocked(upgraded.settings.normalized())
                 try db.execute("DELETE FROM meta WHERE key IN ('intent.key', 'intent.time')")
@@ -557,7 +657,7 @@ final class ExpenseStore {
         }
     }
 
-    static let schemaVersionCurrent = 2
+    static let schemaVersionCurrent = 3
 
     private func migrate() throws {
         guard try storedSchemaVersion() < Self.schemaVersionCurrent else { return }
@@ -576,10 +676,61 @@ final class ExpenseStore {
             if version < 2, try !columnExists("source", in: "transactions") {
                 try db.execute("ALTER TABLE transactions ADD COLUMN source TEXT NOT NULL DEFAULT 'app'")
             }
+            if version < 3 {
+                try migrateToVersion3Unlocked()
+            }
             if version < Self.schemaVersionCurrent {
                 try setMeta("schema_version", String(Self.schemaVersionCurrent))
             }
         }
+    }
+
+    /// Adds change times, hidden-row markers and the change list. Each step checks first, so a
+    /// database that already has part of it still opens.
+    private func migrateToVersion3Unlocked() throws {
+        for table in ["wallets", "categories"] {
+            if try !columnExists("updated_at", in: table) {
+                try db.execute("ALTER TABLE \(table) ADD COLUMN updated_at REAL NOT NULL DEFAULT 0")
+                try db.execute("UPDATE \(table) SET updated_at = created_at")
+            }
+        }
+        for table in ["wallets", "categories", "transactions"] {
+            if try !columnExists("deleted_at", in: table) {
+                try db.execute("ALTER TABLE \(table) ADD COLUMN deleted_at REAL")
+            }
+        }
+        try db.execute("""
+        CREATE TABLE IF NOT EXISTS sync_outbox (
+          entity TEXT NOT NULL,
+          row_id TEXT NOT NULL,
+          changed_at REAL NOT NULL,
+          PRIMARY KEY (entity, row_id)
+        )
+        """)
+        for sql in Self.syncTriggerStatements {
+            try db.execute(sql)
+        }
+        // Everything already here counts as a change, so the first upload sends all of it.
+        let now = Date().timeIntervalSince1970
+        for table in ["wallets", "categories", "transactions"] {
+            try db.run(
+                "INSERT OR IGNORE INTO sync_outbox (entity, row_id, changed_at) SELECT ?, id, ? FROM \(table)",
+                [.text(table), .double(now)]
+            )
+        }
+        if try meta("settings") != nil {
+            try db.run(
+                "INSERT OR IGNORE INTO sync_outbox (entity, row_id, changed_at) VALUES ('settings', 'settings', ?)",
+                [.double(now)]
+            )
+        }
+    }
+
+    private func softDeleteUnlocked(_ table: String, id: String, now: Date = Date()) throws {
+        try db.run(
+            "UPDATE \(table) SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL",
+            [.double(now.timeIntervalSince1970), .double(now.timeIntervalSince1970), .text(id)]
+        )
     }
 
     private func storedSchemaVersion() throws -> Int {
@@ -623,14 +774,14 @@ final class ExpenseStore {
 
     private func walletsUnlocked(includeArchived: Bool) throws -> [Wallet] {
         let sql = includeArchived
-            ? "SELECT * FROM wallets ORDER BY sort_order ASC, name ASC"
-            : "SELECT * FROM wallets WHERE is_archived = 0 ORDER BY sort_order ASC, name ASC"
+            ? "SELECT * FROM wallets WHERE deleted_at IS NULL ORDER BY sort_order ASC, name ASC"
+            : "SELECT * FROM wallets WHERE deleted_at IS NULL AND is_archived = 0 ORDER BY sort_order ASC, name ASC"
         let rows = try db.query(sql)
         return rows.map(wallet(from:))
     }
 
     private func categoriesUnlocked() throws -> [Category] {
-        let rows = try db.query("SELECT * FROM categories ORDER BY sort_order ASC, name ASC")
+        let rows = try db.query("SELECT * FROM categories WHERE deleted_at IS NULL ORDER BY sort_order ASC, name ASC")
         return rows.map(category(from:))
     }
 
@@ -657,7 +808,7 @@ final class ExpenseStore {
     }
 
     private func transactionsUnlocked(range: DateRange?, walletID: String?, categoryID: String?, search: String?) throws -> [Transaction] {
-        var sql = "SELECT * FROM transactions WHERE 1=1"
+        var sql = "SELECT * FROM transactions WHERE deleted_at IS NULL"
         var bindings: [SQLiteValue] = []
         if let range {
             sql += " AND occurred_at >= ? AND occurred_at < ?"
@@ -675,7 +826,7 @@ final class ExpenseStore {
         let trimmed = search?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !trimmed.isEmpty {
             let pattern = likePattern(trimmed)
-            sql += " AND (LOWER(note) LIKE LOWER(?) ESCAPE '\\' OR category_id IN (SELECT id FROM categories WHERE LOWER(name) LIKE LOWER(?) ESCAPE '\\'))"
+            sql += " AND (LOWER(note) LIKE LOWER(?) ESCAPE '\\' OR category_id IN (SELECT id FROM categories WHERE deleted_at IS NULL AND LOWER(name) LIKE LOWER(?) ESCAPE '\\'))"
             bindings.append(.text(pattern))
             bindings.append(.text(pattern))
         }
@@ -685,7 +836,7 @@ final class ExpenseStore {
     }
 
     private func transactionUnlocked(id: String) throws -> Transaction? {
-        let rows = try db.query("SELECT * FROM transactions WHERE id = ?", [.text(id)])
+        let rows = try db.query("SELECT * FROM transactions WHERE id = ? AND deleted_at IS NULL", [.text(id)])
         return rows.first.map(transaction(from:))
     }
 
@@ -698,11 +849,16 @@ final class ExpenseStore {
         return active.first(where: \.isDefault)?.id ?? active.first?.id
     }
 
-    private func insertWalletUnlocked(_ wallet: Wallet) throws {
+    private func insertWalletUnlocked(_ wallet: Wallet, updatedAt: Date? = nil) throws {
         try db.run(
             """
-            INSERT INTO wallets (id, name, emoji, color_hex, sort_order, is_archived, is_default, budget_amount, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO wallets (id, name, emoji, color_hex, sort_order, is_archived, is_default, budget_amount, created_at, updated_at, deleted_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+            ON CONFLICT(id) DO UPDATE SET
+              name = excluded.name, emoji = excluded.emoji, color_hex = excluded.color_hex,
+              sort_order = excluded.sort_order, is_archived = excluded.is_archived, is_default = excluded.is_default,
+              budget_amount = excluded.budget_amount, created_at = excluded.created_at,
+              updated_at = excluded.updated_at, deleted_at = NULL
             """,
             [
                 .text(wallet.id),
@@ -713,7 +869,8 @@ final class ExpenseStore {
                 .int(wallet.isArchived ? 1 : 0),
                 .int(wallet.isDefault ? 1 : 0),
                 wallet.budgetAmount.map { .text(DecimalCoding.encode($0)) } ?? .null,
-                .double(wallet.createdAt.timeIntervalSince1970)
+                .double(wallet.createdAt.timeIntervalSince1970),
+                .double((updatedAt ?? wallet.createdAt).timeIntervalSince1970)
             ]
         )
     }
@@ -738,11 +895,15 @@ final class ExpenseStore {
         )
     }
 
-    private func insertCategoryUnlocked(_ category: Category) throws {
+    private func insertCategoryUnlocked(_ category: Category, updatedAt: Date? = nil) throws {
         try db.run(
             """
-            INSERT INTO categories (id, name, emoji, color_hex, sort_order, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO categories (id, name, emoji, color_hex, sort_order, created_at, updated_at, deleted_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
+            ON CONFLICT(id) DO UPDATE SET
+              name = excluded.name, emoji = excluded.emoji, color_hex = excluded.color_hex,
+              sort_order = excluded.sort_order, created_at = excluded.created_at,
+              updated_at = excluded.updated_at, deleted_at = NULL
             """,
             [
                 .text(category.id),
@@ -750,7 +911,8 @@ final class ExpenseStore {
                 .text(category.emoji),
                 .text(category.colorHex),
                 .int(Int64(category.sortOrder)),
-                .double(category.createdAt.timeIntervalSince1970)
+                .double(category.createdAt.timeIntervalSince1970),
+                .double((updatedAt ?? category.createdAt).timeIntervalSince1970)
             ]
         )
     }
@@ -759,8 +921,13 @@ final class ExpenseStore {
         try db.run(
             """
             INSERT INTO transactions (
-              id, wallet_id, category_id, amount, is_credit, note, occurred_at, created_at, updated_at, source
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              id, wallet_id, category_id, amount, is_credit, note, occurred_at, created_at, updated_at, source, deleted_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+            ON CONFLICT(id) DO UPDATE SET
+              wallet_id = excluded.wallet_id, category_id = excluded.category_id, amount = excluded.amount,
+              is_credit = excluded.is_credit, note = excluded.note, occurred_at = excluded.occurred_at,
+              created_at = excluded.created_at, updated_at = excluded.updated_at, source = excluded.source,
+              deleted_at = NULL
             """,
             [
                 .text(transaction.id),
@@ -778,8 +945,11 @@ final class ExpenseStore {
     }
 
     private func setDefaultUnlocked(id: String) throws {
-        try db.execute("UPDATE wallets SET is_default = 0")
-        try db.run("UPDATE wallets SET is_default = 1, is_archived = 0 WHERE id = ?", [.text(id)])
+        try db.run("UPDATE wallets SET is_default = 0 WHERE is_default = 1 AND id <> ?", [.text(id)])
+        try db.run(
+            "UPDATE wallets SET is_default = 1, is_archived = 0 WHERE id = ? AND (is_default = 0 OR is_archived = 1)",
+            [.text(id)]
+        )
         var settings = try settingsUnlocked()
         settings.lastWalletID = id
         try saveSettingsUnlocked(settings)
@@ -1002,4 +1172,18 @@ enum WidgetLoader {
         }
         return .placeholder
     }
+}
+
+enum SyncEntity: String, CaseIterable, Equatable {
+    case wallets
+    case categories
+    case transactions
+    case settings
+}
+
+struct SyncChange: Equatable, Hashable {
+    var entity: SyncEntity
+    var rowID: String
+    /// Seconds since 1970, exactly as SQLite stored it, so clearing it matches the same row.
+    var changedAt: Double
 }
