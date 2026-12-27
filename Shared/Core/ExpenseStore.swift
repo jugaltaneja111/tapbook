@@ -58,7 +58,11 @@ final class ExpenseStore {
     /// `sync_outbox` by triggers inside the same SQLite transaction as the change itself. While
     /// `meta.sync.applying` is set (rows arriving from the cloud), the triggers stay quiet.
     /// The triggers delete then insert instead of INSERT OR REPLACE, because an upsert that fires
-    /// them would turn the trigger's REPLACE back into ABORT.
+    /// them would turn the trigger's REPLACE back into ABORT. A change time never moves backwards,
+    /// even when this device's clock is behind the one that made the last edit.
+    /// Raise `syncTriggerVersion` whenever these statements change, so stores that already have
+    /// schema 3 get the new triggers.
+    static let syncTriggerVersion = "2"
     static let syncTriggerStatements: [String] = {
         let quiet = "(SELECT value FROM meta WHERE key = 'sync.applying') IS NULL"
         let now = "((julianday('now') - 2440587.5) * 86400.0)"
@@ -81,7 +85,7 @@ final class ExpenseStore {
             CREATE TRIGGER IF NOT EXISTS sync_\(table)_update AFTER UPDATE ON \(table)
             WHEN \(quiet) AND (\(changed))
             BEGIN
-              UPDATE \(table) SET updated_at = \(now) WHERE id = NEW.id AND updated_at = OLD.updated_at;
+              UPDATE \(table) SET updated_at = MAX(\(now), OLD.updated_at + 0.001) WHERE id = NEW.id AND updated_at = OLD.updated_at;
               DELETE FROM sync_outbox WHERE entity = '\(table)' AND row_id = NEW.id;
               INSERT INTO sync_outbox (entity, row_id, changed_at) VALUES ('\(table)', NEW.id, \(now));
             END
@@ -128,6 +132,7 @@ final class ExpenseStore {
         db = try SQLiteConnection(path: path)
         do {
             try migrate()
+            try refreshSyncTriggersIfNeeded()
             if seedIfEmpty, try walletsUnlocked(includeArchived: true).isEmpty {
                 guard try meta("settings") == nil, try categoriesUnlocked().isEmpty,
                       try count("SELECT COUNT(*) AS n FROM transactions WHERE deleted_at IS NULL", []) == 0 else {
@@ -714,9 +719,7 @@ final class ExpenseStore {
           PRIMARY KEY (entity, row_id)
         )
         """)
-        for sql in Self.syncTriggerStatements {
-            try db.execute(sql)
-        }
+        try installSyncTriggersUnlocked()
         // Everything already here counts as a change, so the first upload sends all of it.
         let now = Date().timeIntervalSince1970
         for table in ["wallets", "categories", "transactions"] {
@@ -730,6 +733,29 @@ final class ExpenseStore {
                 "INSERT OR IGNORE INTO sync_outbox (entity, row_id, changed_at) VALUES ('settings', 'settings', ?)",
                 [.double(now)]
             )
+        }
+    }
+
+    private func installSyncTriggersUnlocked() throws {
+        for table in ["wallets", "categories", "transactions"] {
+            for event in ["insert", "update", "delete"] {
+                try db.execute("DROP TRIGGER IF EXISTS sync_\(table)_\(event)")
+            }
+        }
+        try db.execute("DROP TRIGGER IF EXISTS sync_settings_insert")
+        try db.execute("DROP TRIGGER IF EXISTS sync_settings_update")
+        for sql in Self.syncTriggerStatements {
+            try db.execute(sql)
+        }
+        try setMeta("sync.triggers", Self.syncTriggerVersion)
+    }
+
+    /// A store already at schema 3 picks up changed triggers here.
+    private func refreshSyncTriggersIfNeeded() throws {
+        guard try meta("sync.triggers") != Self.syncTriggerVersion else { return }
+        try inTransaction {
+            guard try meta("sync.triggers") != Self.syncTriggerVersion else { return }
+            try installSyncTriggersUnlocked()
         }
     }
 

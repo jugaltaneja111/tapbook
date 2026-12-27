@@ -1572,6 +1572,30 @@ final class TapbookTests: XCTestCase {
         ]
     }
 
+    func testChangeTimeNeverMovesBackwardsAndOldTriggersAreReplaced() throws {
+        let store = try makeStore()
+        let db = try rawDatabase(store)
+        let future = Date().addingTimeInterval(3600).timeIntervalSince1970
+        try db.execute("INSERT INTO meta (key, value) VALUES ('sync.applying', '1')")
+        try db.run("UPDATE categories SET updated_at = ? WHERE id = ?", [.double(future), .text(SeedID.food)])
+        try db.execute("DELETE FROM meta WHERE key = 'sync.applying'")
+        var food = try XCTUnwrap(store.categories().first { $0.id == SeedID.food })
+        food.name = "Meals"
+        try store.updateCategory(food)
+        let stamp = try XCTUnwrap(try db.query("SELECT updated_at FROM categories WHERE id = ?", [.text(SeedID.food)]).first).double("updated_at")
+        XCTAssertGreaterThan(stamp, future)
+
+        // A store whose triggers are from an earlier build gets the current ones on open.
+        try db.execute("UPDATE meta SET value = '1' WHERE key = 'sync.triggers'")
+        try db.execute("DROP TRIGGER sync_categories_update")
+        let reopened = try ExpenseStore(directory: store.directory)
+        XCTAssertEqual(try XCTUnwrap(try db.query("SELECT value FROM meta WHERE key = 'sync.triggers'").first).text("value"), ExpenseStore.syncTriggerVersion)
+        try reopened.clearSyncChanges(reopened.pendingSyncChanges())
+        food.name = "Food"
+        try reopened.updateCategory(food)
+        XCTAssertEqual(try reopened.pendingSyncChanges().map(\.rowID), [SeedID.food])
+    }
+
     private func rawDatabase(_ store: ExpenseStore) throws -> SQLiteConnection {
         try SQLiteConnection(path: store.directory.appendingPathComponent("tapbook.sqlite").path)
     }
