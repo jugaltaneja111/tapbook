@@ -57,6 +57,8 @@ final class ExpenseStore {
     /// being removed, wallets and categories get a change time, and every local change is noted in
     /// `sync_outbox` by triggers inside the same SQLite transaction as the change itself. While
     /// `meta.sync.applying` is set (rows arriving from the cloud), the triggers stay quiet.
+    /// The triggers delete then insert instead of INSERT OR REPLACE, because an upsert that fires
+    /// them would turn the trigger's REPLACE back into ABORT.
     static let syncTriggerStatements: [String] = {
         let quiet = "(SELECT value FROM meta WHERE key = 'sync.applying') IS NULL"
         let now = "((julianday('now') - 2440587.5) * 86400.0)"
@@ -71,7 +73,8 @@ final class ExpenseStore {
             CREATE TRIGGER IF NOT EXISTS sync_\(table)_insert AFTER INSERT ON \(table)
             WHEN \(quiet)
             BEGIN
-              INSERT OR REPLACE INTO sync_outbox (entity, row_id, changed_at) VALUES ('\(table)', NEW.id, \(now));
+              DELETE FROM sync_outbox WHERE entity = '\(table)' AND row_id = NEW.id;
+              INSERT INTO sync_outbox (entity, row_id, changed_at) VALUES ('\(table)', NEW.id, \(now));
             END
             """)
             statements.append("""
@@ -79,14 +82,16 @@ final class ExpenseStore {
             WHEN \(quiet) AND (\(changed))
             BEGIN
               UPDATE \(table) SET updated_at = \(now) WHERE id = NEW.id AND updated_at = OLD.updated_at;
-              INSERT OR REPLACE INTO sync_outbox (entity, row_id, changed_at) VALUES ('\(table)', NEW.id, \(now));
+              DELETE FROM sync_outbox WHERE entity = '\(table)' AND row_id = NEW.id;
+              INSERT INTO sync_outbox (entity, row_id, changed_at) VALUES ('\(table)', NEW.id, \(now));
             END
             """)
             statements.append("""
             CREATE TRIGGER IF NOT EXISTS sync_\(table)_delete AFTER DELETE ON \(table)
             WHEN \(quiet)
             BEGIN
-              INSERT OR REPLACE INTO sync_outbox (entity, row_id, changed_at) VALUES ('\(table)', OLD.id, \(now));
+              DELETE FROM sync_outbox WHERE entity = '\(table)' AND row_id = OLD.id;
+              INSERT INTO sync_outbox (entity, row_id, changed_at) VALUES ('\(table)', OLD.id, \(now));
             END
             """)
         }
@@ -101,14 +106,16 @@ final class ExpenseStore {
         CREATE TRIGGER IF NOT EXISTS sync_settings_insert AFTER INSERT ON meta
         WHEN NEW.key = 'settings' AND \(quiet)
         BEGIN
-          INSERT OR REPLACE INTO sync_outbox (entity, row_id, changed_at) VALUES ('settings', 'settings', \(now));
+          DELETE FROM sync_outbox WHERE entity = 'settings' AND row_id = 'settings';
+          INSERT INTO sync_outbox (entity, row_id, changed_at) VALUES ('settings', 'settings', \(now));
         END
         """)
         statements.append("""
         CREATE TRIGGER IF NOT EXISTS sync_settings_update AFTER UPDATE ON meta
         WHEN NEW.key = 'settings' AND \(quiet) AND (\(settingsChanged))
         BEGIN
-          INSERT OR REPLACE INTO sync_outbox (entity, row_id, changed_at) VALUES ('settings', 'settings', \(now));
+          DELETE FROM sync_outbox WHERE entity = 'settings' AND row_id = 'settings';
+          INSERT INTO sync_outbox (entity, row_id, changed_at) VALUES ('settings', 'settings', \(now));
         END
         """)
         return statements
