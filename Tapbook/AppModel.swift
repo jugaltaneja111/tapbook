@@ -38,7 +38,8 @@ final class AppModel {
     var logSeed = LogSeed()
     var logSeedID = UUID()
     var loadError: String?
-    var canRecover: Bool { store == nil && !StoreContinuity.exists(StoreLocation.resolve().directory) }
+    var isOpen: Bool { store != nil }
+    var canRecover: Bool { store == nil }
     var favouritePicker = false
     private var undoAddition: Transaction?
     private var undoTransaction: Transaction?

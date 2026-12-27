@@ -169,11 +169,11 @@ enum StoreHub {
     static func recover(_ archive: TapbookArchive) throws {
         lock.lock()
         defer { lock.unlock() }
-        let location = StoreLocation.resolve()
-        guard sharedStore == nil, !StoreContinuity.exists(location.directory) else {
-            throw StoreError.invalid("This location has an existing database. Retry with the original signing profile.")
+        guard sharedStore == nil else {
+            throw StoreError.invalid("Tapbook is already open. Restore from Settings instead.")
         }
-        try StoreContinuity.install(archive, at: location.directory)
+        let location = StoreLocation.resolve()
+        try StoreContinuity.recover(archive, at: location.directory)
         UserDefaults.standard.set(location.groupID ?? "local", forKey: StoreContinuity.key)
     }
 
@@ -196,6 +196,67 @@ enum StoreContinuity {
 
     static func exists(_ folder: URL) -> Bool {
         FileManager.default.fileExists(atPath: folder.appendingPathComponent("tapbook.sqlite").path)
+    }
+
+    private static let parts = ["", "-wal", "-shm"]
+
+    /// Renames tapbook.sqlite and its -wal and -shm files to tapbook-kept-<time>.sqlite so they
+    /// no longer block this location. Nothing is deleted. Returns the new database file.
+    @discardableResult
+    static func setAside(_ folder: URL, now: Date = Date()) throws -> URL {
+        let fm = FileManager.default
+        let stamp = Int(now.timeIntervalSince1970)
+        var name = "tapbook-kept-\(stamp).sqlite"
+        var attempt = 1
+        while fm.fileExists(atPath: folder.appendingPathComponent(name).path) {
+            attempt += 1
+            name = "tapbook-kept-\(stamp)-\(attempt).sqlite"
+        }
+        var moved: [(URL, URL)] = []
+        do {
+            for part in parts {
+                let from = folder.appendingPathComponent("tapbook.sqlite" + part)
+                guard fm.fileExists(atPath: from.path) else { continue }
+                let to = folder.appendingPathComponent(name + part)
+                try fm.moveItem(at: from, to: to)
+                moved.append((from, to))
+            }
+        } catch {
+            for (from, to) in moved.reversed() { try? fm.moveItem(at: to, to: from) }
+            throw error
+        }
+        return folder.appendingPathComponent(name)
+    }
+
+    private static func putBack(_ kept: URL, into folder: URL) {
+        let fm = FileManager.default
+        for part in parts {
+            let from = URL(fileURLWithPath: kept.path + part)
+            let to = folder.appendingPathComponent("tapbook.sqlite" + part)
+            if fm.fileExists(atPath: from.path), !fm.fileExists(atPath: to.path) {
+                try? fm.moveItem(at: from, to: to)
+            }
+        }
+    }
+
+    /// Installs a backup into a location that could not be opened. A database already there
+    /// is kept under another name, and put back if the restore fails.
+    static func recover(_ archive: TapbookArchive, at folder: URL) throws {
+        try ExpenseStore.validate(archive)
+        var kept: URL?
+        if exists(folder) { kept = try setAside(folder) }
+        do {
+            try install(archive, at: folder)
+        } catch {
+            if let kept { putBack(kept, into: folder) }
+            throw error
+        }
+    }
+
+    /// Copies an old store into a new location. The old connection is closed before this returns.
+    private static func copy(from source: URL, to target: URL) throws {
+        let old = try ExpenseStore(directory: source, seedIfEmpty: false)
+        try install(old.checkedArchive(), at: target)
     }
 
     static func install(_ archive: TapbookArchive, at folder: URL) throws {
@@ -236,7 +297,7 @@ enum StoreContinuity {
         let current = location.groupID ?? "local"
         let previous = defaults.string(forKey: key)
         let target = location.directory
-        let failure = StoreError.sqlite("Previous storage is unavailable or has changed. Retry with the original signing profile or restore a saved file into an empty location.")
+        let failure = StoreError.sqlite("Previous storage is unavailable or has changed. Retry with the original signing profile, or restore a saved backup below. Anything already stored here is kept as a separate copy.")
         if let previous, previous != current {
             guard !exists(target) else { throw failure }
             let source: URL?
@@ -247,15 +308,18 @@ enum StoreContinuity {
                     .appendingPathComponent("Library/Tapbook")
             }
             guard let source, exists(source) else { throw failure }
-            let old = try ExpenseStore(directory: source, seedIfEmpty: false)
-            try install(old.checkedArchive(), at: target)
+            try copy(from: source, to: target)
+            // The copy in this app's own folder would block a later switch back to it.
+            if previous == "local" { try? setAside(local) }
         } else if previous != nil && !exists(target) {
             throw failure
         } else if previous == nil && current != "local" && !exists(target) && exists(local) {
-            let old = try ExpenseStore(directory: local, seedIfEmpty: false)
-            try install(old.checkedArchive(), at: target)
+            try copy(from: local, to: target)
+            try? setAside(local)
         }
-        let store = try ExpenseStore(directory: target, seedIfEmpty: !exists(target))
+        // seedIfEmpty only fills a store with no wallets, categories, settings or expenses,
+        // which also repairs a first launch that stopped before the starter lists were saved.
+        let store = try ExpenseStore(directory: target, seedIfEmpty: true)
         let state = try store.checkedLists()
         guard !state.0.isEmpty, !state.1.isEmpty else { throw failure }
         defaults.set(current, forKey: key)

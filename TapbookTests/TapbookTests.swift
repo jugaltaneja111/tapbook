@@ -1179,10 +1179,60 @@ final class TapbookTests: XCTestCase {
         prefs.set("local", forKey: StoreContinuity.key)
         let migrated = try StoreContinuity.open(group, local: old.directory, defaults: prefs)
         XCTAssertEqual(migrated.transaction(id: saved.id)?.amount, 12)
-        XCTAssertNotNil(old.transaction(id: saved.id))
+        // The local copy is kept under another name so it can't block a later switch back.
+        XCTAssertFalse(StoreContinuity.exists(old.directory))
+        let kept = try FileManager.default.contentsOfDirectory(atPath: old.directory.path)
+        XCTAssertTrue(kept.contains { $0.hasPrefix("tapbook-kept-") && $0.hasSuffix(".sqlite") })
         let missing = ResolvedStore(mode: .appGroup, directory: scratch(), groupID: "test")
         XCTAssertThrowsError(try StoreContinuity.open(missing, local: old.directory, defaults: prefs))
         XCTAssertFalse(StoreContinuity.exists(missing.directory))
+    }
+
+    func testSwitchBackToFolderWithOldCopyCanStillRestore() throws {
+        let suite = UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let folder = scratch()
+        let stale = try ExpenseStore(directory: folder)
+        _ = try stale.addTransaction(sample(amount: 5, date: Date()))
+        let backup = try makeStore()
+        let wanted = try backup.addTransaction(sample(amount: 42, date: Date()))
+        let archive = try backup.checkedArchive()
+        // Storage was last in an app group, and this folder still holds an older copy.
+        prefs.set("group.old", forKey: StoreContinuity.key)
+        let here = ResolvedStore(mode: .local, directory: folder, groupID: nil)
+        XCTAssertThrowsError(try StoreContinuity.open(here, local: folder, defaults: prefs))
+        try StoreContinuity.recover(archive, at: folder)
+        prefs.set("local", forKey: StoreContinuity.key)
+        let restored = try StoreContinuity.open(here, local: folder, defaults: prefs)
+        XCTAssertEqual(restored.transaction(id: wanted.id)?.amount, 42)
+        XCTAssertEqual(restored.transactions(range: nil, walletID: nil, categoryID: nil, search: nil).count, 1)
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        XCTAssertTrue(names.contains { $0.hasPrefix("tapbook-kept-") && $0.hasSuffix(".sqlite") })
+    }
+
+    func testRecoverLeavesDatabaseInPlaceWhenBackupIsInvalid() throws {
+        let folder = scratch()
+        let existing = try ExpenseStore(directory: folder)
+        let saved = try existing.addTransaction(sample(amount: 7, date: Date()))
+        var broken = try existing.checkedArchive()
+        broken.format = "not-tapbook"
+        XCTAssertThrowsError(try StoreContinuity.recover(broken, at: folder))
+        XCTAssertTrue(StoreContinuity.exists(folder))
+        XCTAssertEqual(existing.transaction(id: saved.id)?.amount, 7)
+    }
+
+    func testFirstLaunchThatStoppedBeforeSeedingOpens() throws {
+        let suite = UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let folder = scratch()
+        _ = try ExpenseStore(directory: folder, seedIfEmpty: false)
+        XCTAssertTrue(StoreContinuity.exists(folder))
+        let here = ResolvedStore(mode: .local, directory: folder, groupID: nil)
+        let store = try StoreContinuity.open(here, local: folder, defaults: prefs)
+        XCTAssertFalse(store.wallets(includeArchived: true).isEmpty)
+        XCTAssertFalse(store.categories().isEmpty)
     }
 
     func testPortablePreferencesRoundTrip() throws {
