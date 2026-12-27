@@ -48,7 +48,9 @@ struct RootView: View {
         @Bindable var model = model
         ZStack {
             Theme.background.ignoresSafeArea()
-            if let loadError = model.loadError {
+            // Full screen only when storage could not open. A failed read while the app is
+            // open shows a banner instead, so the open tab and any edit in progress stay.
+            if let loadError = model.loadError, !model.isOpen {
                 VStack(spacing: 12) {
                     Text("Storage unavailable")
                         .font(.system(size: 34, weight: .bold))
@@ -76,6 +78,23 @@ struct RootView: View {
                 .id(model.restoreID)
                 .toolbarBackground(.visible, for: .tabBar)
                 .toolbarBackground(Theme.background, for: .tabBar)
+            }
+        }
+        .overlay(alignment: .top) {
+            if let loadError = model.loadError, model.isOpen {
+                HStack(spacing: 12) {
+                    Text(loadError)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.destructive)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button("Retry") { model.retry() }
+                        .font(.footnote.weight(.semibold))
+                }
+                .padding(12)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .accessibilityElement(children: .combine)
             }
         }
         .overlay(alignment: .bottom) {

@@ -77,7 +77,11 @@ Analytics has Week, Month, and Year, plus the wallet filter.
 
 Export CSV from Settings for this cycle, last cycle, this year, all time, or a custom range. The file has a wallet column. Share it with the iOS share sheet.
 
-**Back up to a file** writes a `.tapbook` JSON archive of wallets, categories, expenses, and settings. Save it in Files or iCloud Drive. **Restore from a file** replaces what is on the phone after you confirm. A file that is not a Tapbook backup, or one made by a newer version of Tapbook, is refused and the current expenses stay. Backups made by earlier versions still restore.
+**Back up to a file** in Settings → Backup & export writes a `.tapbook` file with your wallets, categories, expenses and settings, plus entry templates, favourites, category limits and display settings. It holds private financial data. Save it in iCloud Drive or another folder outside Tapbook, especially before you change certificates or reinstall, because re-signing with another certificate can leave Tapbook unable to reach its old data.
+
+**Restore from a file** lets you pick the file, shows how many entries it holds and when it was made, and replaces what is on the phone after you confirm. Before replacing anything, Tapbook saves a local safety copy, and **Undo last restore** puts that copy back. A file that is not a Tapbook backup, or one made by a newer version of Tapbook, is refused and the current expenses stay. Backups made by earlier versions still restore and leave your current templates and display settings as they are.
+
+If Tapbook opens on **Storage unavailable** after re-signing, try **Retry** first. If that doesn't help, choose a backup there. Anything Tapbook finds in the new location is kept as a separate copy, not deleted.
 
 ## Log from Shortcuts
 

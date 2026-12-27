@@ -641,7 +641,7 @@ struct BackupRestoreControls: View {
                 if let url { read(url) }
             }
         }
-        .alert(recovering ? "Restore into empty storage?" : "Replace current TapBook data?", isPresented: $confirming) {
+        .alert(recovering ? "Restore this backup?" : "Replace current TapBook data?", isPresented: $confirming) {
             Button("Restore", role: .destructive) {
                 guard let selection else { return }
                 do { try model.restore(selection) }
@@ -649,7 +649,7 @@ struct BackupRestoreControls: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(recovering ? "This will import the selected backup." : "TapBook will save a local safety copy first.")
+            Text(recovering ? "TapBook will import the selected backup. Anything already stored here is kept as a separate copy." : "TapBook will save a local safety copy first.")
         }
     }
 
