@@ -1,85 +1,168 @@
 import SwiftUI
 
-/// Settings › Cloud sync: sign in with an emailed code, then sync on its own.
+/// Settings › Cloud sync: one row that opens setup, or the account once signed in.
 struct CloudSyncSection: View {
+    @Binding var settingUp: Bool
     @State private var cloud = CloudSync.shared
-    @State private var address = ""
-    @State private var code = ""
-    @State private var confirmingSignOut = false
-    @State private var confirmingReplace = false
 
     var body: some View {
         Section {
-            switch cloud.phase {
-            case .signedOut:
-                TextField("Email", text: $address)
-                    .textContentType(.emailAddress)
-                    .keyboardType(.emailAddress)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                Button("Email me a sign-in code") {
-                    Task { await cloud.sendCode(to: address) }
+            if cloud.phase == .ready {
+                NavigationLink {
+                    CloudAccountView()
+                } label: {
+                    row(symbol: cloud.problem == nil ? "checkmark.icloud.fill" : "exclamationmark.icloud.fill",
+                        title: cloud.email ?? "Signed in",
+                        detail: cloud.problem == nil ? cloud.statusText : "Needs attention",
+                        warning: cloud.problem != nil)
                 }
-                .disabled(cloud.isWorking || address.isEmpty)
-            case let .codeSent(sentTo):
-                Text("Enter the code sent to \(sentTo).")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                TextField("Code", text: $code)
-                    .keyboardType(.numberPad)
-                    .textContentType(.oneTimeCode)
-                Button("Sign in") {
-                    Task {
-                        await cloud.verify(code: code)
-                        code = ""
+            } else {
+                Button { settingUp = true } label: {
+                    HStack {
+                        setupRow
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(Theme.tertiary)
                     }
+                    .contentShape(Rectangle())
                 }
-                .disabled(cloud.isWorking || code.filter(\.isNumber).count < 6)
-                Button("Use another email") { cloud.startOver() }
-            case .choosingFirstSync:
-                Text("This device and your account both have expenses. TapBook saves a backup to Files first either way.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                Button("Merge both") { Task { await cloud.choose(.merge) } }
-                Button("Use the cloud copy here", role: .destructive) { confirmingReplace = true }
-                Button("Not now") { Task { await cloud.signOut() } }
-            case .ready:
-                LabeledContent("Account", value: cloud.email ?? "")
-                LabeledContent("Status", value: status)
-                Button("Sync now") { Task { await cloud.syncNow() } }
-                    .disabled(cloud.isWorking)
-                Button("Sign out", role: .destructive) { confirmingSignOut = true }
-            }
-            if let problem = cloud.problem {
-                Text(problem)
-                    .font(.footnote)
-                    .foregroundStyle(Theme.destructive)
+                .buttonStyle(.plain)
             }
         } header: {
             Text("Cloud sync")
         } footer: {
-            Text("Copies your expenses to your own Supabase account, so a reinstall, a new signature or another iPhone or iPad gets them back after you sign in. TapBook keeps working offline.")
+            if cloud.phase != .ready {
+                Text("Optional. TapBook keeps working offline without it.")
+            }
         }
         .listRowBackground(Theme.card)
+    }
+
+    @ViewBuilder
+    private var setupRow: some View {
+        switch cloud.phase {
+        case let .codeSent(address):
+            row(symbol: "envelope.badge.fill", title: "Enter your code", detail: "Sent to \(address)")
+        case .choosingFirstSync:
+            row(symbol: "arrow.triangle.merge", title: "Finish setting up", detail: "Choose which expenses to keep")
+        default:
+            row(symbol: "icloud.fill",
+                title: cloud.needsSignIn ? "Sign in again" : "Set up cloud sync",
+                detail: cloud.needsSignIn ? "Syncing is paused" : "Back up and use TapBook on every device",
+                warning: cloud.needsSignIn)
+        }
+    }
+
+    private func row(symbol: String, title: String, detail: String, warning: Bool = false) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(.body, weight: .semibold))
+                .foregroundStyle(warning ? Theme.destructive : Theme.accent)
+                .frame(width: 38, height: 38)
+                .background((warning ? Theme.destructive : Theme.accent).opacity(0.15), in: Circle())
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(detail)
+                    .font(.footnote)
+                    .foregroundStyle(warning ? Theme.destructive : Theme.secondary)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The signed-in account: sync status, a manual sync and signing out.
+struct CloudAccountView: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dismiss) private var dismiss
+    @State private var cloud = CloudSync.shared
+    @State private var confirmingSignOut = false
+
+    var body: some View {
+        List {
+            Section {
+                VStack(spacing: 10) {
+                    CloudHero(symbol: cloud.problem == nil ? "checkmark.icloud.fill" : "exclamationmark.icloud.fill",
+                              warning: cloud.problem != nil)
+                    Text(cloud.email ?? "Signed in")
+                        .font(.headline)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text(cloud.statusText)
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+            }
+            .listRowBackground(Theme.card)
+            Section {
+                Button { Task { await cloud.syncNow() } } label: {
+                    HStack {
+                        Text("Sync now")
+                        Spacer()
+                        if cloud.isWorking { ProgressView() }
+                    }
+                }
+                .disabled(cloud.isWorking)
+            } footer: {
+                if let problem = cloud.problem {
+                    Text(problem).foregroundStyle(Theme.destructive)
+                } else {
+                    Text("TapBook syncs on its own when you open it and after each change.")
+                }
+            }
+            .listRowBackground(Theme.card)
+            Section {
+                Button("Sign out", role: .destructive) { confirmingSignOut = true }
+            } footer: {
+                Text("Your expenses stay on this device.")
+            }
+            .listRowBackground(Theme.card)
+        }
+        .scrollContentBackground(.hidden)
+        .background((scheme == .dark ? Color.black : Theme.background).ignoresSafeArea())
+        .navigationTitle("Cloud sync")
+        .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: cloud.phase) { _, phase in
+            if phase != .ready { dismiss() }
+        }
         .alert("Sign out of cloud sync?", isPresented: $confirmingSignOut) {
             Button("Sign out", role: .destructive) { Task { await cloud.signOut() } }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Your expenses stay on this device. Changes stop going to the cloud until you sign in again.")
         }
-        .alert("Use the cloud copy here?", isPresented: $confirmingReplace) {
-            Button("Use cloud copy", role: .destructive) { Task { await cloud.choose(.useCloud) } }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Expenses that are only on this device are hidden and kept in the backup TapBook saves to Files first.")
-        }
     }
+}
 
-    private var status: String {
-        if cloud.isWorking { return "Syncing…" }
-        if let date = cloud.lastSynced {
-            return "Synced at " + date.formatted(date: .omitted, time: .shortened)
-        }
-        return "Signed in"
+extension CloudSync {
+    var statusText: String {
+        if isWorking { return "Syncing…" }
+        if problem != nil { return "Last sync didn't finish" }
+        guard let lastSynced else { return "Signed in" }
+        return "Synced at " + lastSynced.formatted(date: .omitted, time: .shortened)
+    }
+}
+
+/// The round symbol at the top of the cloud screens.
+struct CloudHero: View {
+    var symbol: String
+    var warning = false
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 34, weight: .semibold))
+            .foregroundStyle(warning ? Theme.destructive : Theme.accent)
+            .frame(width: 80, height: 80)
+            .background((warning ? Theme.destructive : Theme.accent).opacity(0.15), in: Circle())
+            .accessibilityHidden(true)
     }
 }

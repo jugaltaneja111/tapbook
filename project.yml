@@ -82,6 +82,7 @@ targets:
       - path: TapbookTests
       - path: Tapbook/DisplayMetrics.swift
       - path: Tapbook/PortablePreferences.swift
+      - path: Tapbook/SignInCode.swift
     dependencies:
       - sdk: libsqlite3.tbd
     settings:

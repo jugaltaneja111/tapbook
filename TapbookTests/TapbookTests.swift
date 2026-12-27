@@ -1430,6 +1430,40 @@ final class TapbookTests: XCTestCase {
         XCTAssertEqual(store.categories().count, 8)
     }
 
+    // MARK: Cloud sign-in
+
+    func testSignInCodeReadsTypedAndPastedText() {
+        XCTAssertEqual(SignInCode.clean("12345678"), "12345678")
+        XCTAssertEqual(SignInCode.clean(" 1234 5678\n"), "12345678")
+        XCTAssertEqual(SignInCode.clean("Sent 28/12/2026. Your code: 12345678"), "12345678")
+        XCTAssertEqual(SignInCode.clean("123456789"), "12345678")
+        XCTAssertEqual(SignInCode.clean("12a"), "12")
+        XCTAssertEqual(SignInCode.clean("no code"), "")
+    }
+
+    func testSignInEmailCatchesSlips() {
+        XCTAssertTrue(SignInEmail.looksValid(" Name@Example.com "))
+        XCTAssertEqual(SignInEmail.clean(" Name@Example.com "), "name@example.com")
+        for slip in ["", "name", "name@", "@example.com", "name@example", "name@example.", "a b@example.com", "a@b@example.com"] {
+            XCTAssertFalse(SignInEmail.looksValid(slip), slip)
+        }
+    }
+
+    func testPendingSignInSurvivesARelaunchUntilTheCodeExpires() throws {
+        let suite = "tapbook.tests.signin"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let sent = Date(timeIntervalSince1970: 1_800_000_000)
+        let pending = PendingSignIn(email: "name@example.com", sentAt: sent)
+        pending.save(to: defaults)
+        XCTAssertEqual(PendingSignIn.load(from: defaults, now: sent.addingTimeInterval(600)), pending)
+        XCTAssertNil(PendingSignIn.load(from: defaults, now: sent.addingTimeInterval(3600)))
+        XCTAssertEqual(pending.secondsUntilResend(at: sent.addingTimeInterval(20)), 40)
+        XCTAssertEqual(pending.secondsUntilResend(at: sent.addingTimeInterval(90)), 0)
+        PendingSignIn.clear(from: defaults)
+        XCTAssertNil(PendingSignIn.load(from: defaults, now: sent))
+    }
+
     // MARK: Cloud rows
 
     func testCloudTimeKeepsMicrosecondsAndReadsPostgresFormats() throws {

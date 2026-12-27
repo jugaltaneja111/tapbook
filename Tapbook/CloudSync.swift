@@ -79,7 +79,7 @@ enum CloudError: Error, LocalizedError, Equatable {
         case .notConfigured: return "Cloud sync isn't set up in this build."
         case .signedOut: return "Sign in again to keep syncing."
         case let .server(status, message):
-            if status == 429 { return "Supabase sends only a few codes an hour. Try again later." }
+            if status == 429, message.isEmpty { return "Too many requests. Wait a few minutes, then try again." }
             return message.isEmpty ? "The cloud answered with error \(status)." : message
         case .network:
             return "Couldn't reach the cloud. Changes wait on this iPhone and sync later. If this lasts, check that the Supabase project isn't paused."
@@ -127,6 +127,7 @@ struct CloudClient {
 
     private static func message(in data: Data) -> String {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return "" }
+        if let code = object["error_code"] as? String, let text = SignInMessage.text(for: code) { return text }
         for key in ["msg", "message", "error_description", "error"] {
             if let text = object[key] as? String, !text.isEmpty { return text }
         }
@@ -223,6 +224,10 @@ final class CloudSync {
     private(set) var isWorking = false
     private(set) var lastSynced: Date?
     private(set) var problem: String?
+    /// The account stopped accepting this device, so syncing waits for a new sign-in.
+    private(set) var needsSignIn = false
+    /// The code waiting to be entered, with when it was sent.
+    private(set) var pending: PendingSignIn?
 
     @ObservationIgnored private var session: CloudSession?
     @ObservationIgnored private var again = false
@@ -237,51 +242,98 @@ final class CloudSync {
     private init() {
         session = config == nil ? nil : CloudSession.load()
         email = session?.email
-        phase = session == nil ? .signedOut : .ready
+        let waiting = session == nil && config != nil ? PendingSignIn.load() : nil
+        pending = waiting
+        if session != nil {
+            phase = .ready
+        } else if let waiting {
+            phase = .codeSent(waiting.email)
+        } else {
+            phase = .signedOut
+        }
     }
 
     private var client: CloudClient? { config.map { CloudClient(config: $0) } }
 
     // MARK: Sign-in
 
-    func sendCode(to address: String) async {
-        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard let client else { problem = CloudError.notConfigured.localizedDescription; return }
-        guard trimmed.contains("@"), trimmed.contains(".") else { problem = "Enter your email address."; return }
+    enum CodeResult {
+        case accepted
+        /// The code is wrong or used up, so it has to be entered again.
+        case rejected
+        /// The code may still be good, for example when the phone is offline.
+        case notChecked
+    }
+
+    private static let lastEmailKey = "cloud.lastEmail"
+
+    /// The address used last time on this device, to fill in the email step.
+    var lastEmail: String { UserDefaults.standard.string(forKey: Self.lastEmailKey) ?? "" }
+
+    @discardableResult
+    func sendCode(to address: String) async -> Bool {
+        guard !isWorking else { return false }
+        let trimmed = SignInEmail.clean(address)
+        guard let client else { problem = CloudError.notConfigured.localizedDescription; return false }
+        guard SignInEmail.looksValid(trimmed) else { problem = "Enter your full email address."; return false }
         isWorking = true
+        problem = nil
         defer { isWorking = false }
         do {
             try await client.sendCode(to: trimmed)
-            problem = nil
+            let sent = PendingSignIn(email: trimmed, sentAt: Date())
+            sent.save()
+            UserDefaults.standard.set(trimmed, forKey: Self.lastEmailKey)
+            pending = sent
             phase = .codeSent(trimmed)
+            return true
         } catch {
-            problem = error.localizedDescription
+            problem = Self.signInProblem(error)
+            return false
         }
     }
 
-    func verify(code: String) async {
-        guard case let .codeSent(address) = phase, let client else { return }
-        let digits = code.filter(\.isNumber)
-        guard digits.count >= 6 else { problem = "Enter the code from the email."; return }
+    /// Signs in with the emailed code. The first sync starts right after and shows as `isWorking`.
+    func verify(code: String) async -> CodeResult {
+        guard !isWorking, case let .codeSent(address) = phase, let client else { return .notChecked }
+        guard code.count >= SignInCode.minimum else { problem = "Enter the whole code from the email."; return .notChecked }
         isWorking = true
+        problem = nil
         do {
-            let fresh = try await client.verify(email: address, code: digits)
+            let fresh = try await client.verify(email: address, code: code)
             fresh.save()
             session = fresh
             email = fresh.email
-            problem = nil
+            PendingSignIn.clear()
+            pending = nil
+            needsSignIn = false
+            lastSynced = nil
             phase = .ready
             isWorking = false
-            await syncNow()
+            Task { await syncNow() }
+            return .accepted
         } catch {
             isWorking = false
-            problem = error.localizedDescription
+            problem = Self.signInProblem(error)
+            if case CloudError.server(let status, _) = error, status != 429 { return .rejected }
+            return .notChecked
         }
     }
 
     func startOver() {
+        PendingSignIn.clear()
+        pending = nil
         phase = .signedOut
         problem = nil
+    }
+
+    func clearProblem() {
+        problem = nil
+    }
+
+    private static func signInProblem(_ error: Error) -> String {
+        if case CloudError.network = error { return "Couldn't reach the cloud. Check your connection and try again." }
+        return error.localizedDescription
     }
 
     /// Stops syncing. Everything stays on this device.
@@ -292,6 +344,7 @@ final class CloudSync {
         email = nil
         lastSynced = nil
         problem = nil
+        needsSignIn = false
         phase = .signedOut
     }
 
@@ -363,11 +416,14 @@ final class CloudSync {
             again = false
             do {
                 try await runPass()
+                // Signed out meanwhile, or waiting for a choice: nothing was synced.
+                guard phase == .ready else { return }
                 problem = nil
                 lastSynced = Date()
             } catch CloudError.signedOut {
                 CloudSession.delete()
                 session = nil
+                needsSignIn = true
                 phase = .signedOut
                 problem = CloudError.signedOut.localizedDescription
                 return
