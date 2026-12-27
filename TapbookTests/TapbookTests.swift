@@ -1449,19 +1449,17 @@ final class TapbookTests: XCTestCase {
         }
     }
 
-    func testPendingSignInSurvivesARelaunchUntilTheCodeExpires() throws {
-        let suite = "tapbook.tests.signin"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+    func testAnotherCodeCanBeSentAfterAMinute() {
         let sent = Date(timeIntervalSince1970: 1_800_000_000)
         let pending = PendingSignIn(email: "name@example.com", sentAt: sent)
-        pending.save(to: defaults)
-        XCTAssertEqual(PendingSignIn.load(from: defaults, now: sent.addingTimeInterval(600)), pending)
-        XCTAssertNil(PendingSignIn.load(from: defaults, now: sent.addingTimeInterval(3600)))
+        XCTAssertEqual(pending.secondsUntilResend(at: sent), 60)
         XCTAssertEqual(pending.secondsUntilResend(at: sent.addingTimeInterval(20)), 40)
         XCTAssertEqual(pending.secondsUntilResend(at: sent.addingTimeInterval(90)), 0)
-        PendingSignIn.clear(from: defaults)
-        XCTAssertNil(PendingSignIn.load(from: defaults, now: sent))
+    }
+
+    func testAutoFillsLeadingSpaceIsNotADigit() {
+        XCTAssertEqual(SignInCode.clean(" "), "")
+        XCTAssertEqual(SignInCode.clean(" 12345678"), "12345678")
     }
 
     // MARK: Cloud rows

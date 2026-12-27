@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Cloud sync setup, one step at a time: email, code, which expenses to keep, done.
 struct CloudSignInView: View {
@@ -123,16 +124,16 @@ private struct CodeStep: View {
     @State private var resent = false
     @State private var shakes: CGFloat = 0
     @State private var failures = 0
-    @FocusState private var focused: Bool
+    @State private var focused = true
 
     var body: some View {
-        VStack(spacing: 24) {
+        // Compact, so the button and the resend line stay above the keyboard.
+        VStack(spacing: 16) {
             StepHeader(symbol: "envelope.badge.fill", title: "Check your email",
-                       detail: "Enter the \(SignInCode.length)-digit code sent to\n\(address)")
+                       detail: "Enter the \(SignInCode.length)-digit code sent to\n\(address)", compact: true)
             VStack(spacing: 12) {
-                CodeField(code: $code, failed: cloud.problem != nil, focused: $focused)
+                CodeField(code: $code, focused: $focused, failed: cloud.problem != nil, locked: cloud.isWorking)
                     .modifier(Shake(travel: shakes))
-                    .disabled(cloud.isWorking)
                 ProblemText(problem: cloud.problem)
             }
             HStack(spacing: 12) {
@@ -157,12 +158,9 @@ private struct CodeStep: View {
             .font(.subheadline.weight(.semibold))
             .disabled(cloud.isWorking)
         }
-        .onAppear { focused = true }
-        .onChange(of: code) { old, new in
-            let cleaned = SignInCode.clean(new)
-            guard cleaned == new else { code = cleaned; return }
+        .onChange(of: code) { _, new in
             if !new.isEmpty { cloud.clearProblem() }
-            if new.count == SignInCode.length, old != new { submit() }
+            if new.count == SignInCode.length { submit() }
         }
         .sensoryFeedback(.error, trigger: failures)
     }
@@ -329,11 +327,12 @@ private struct StepHeader: View {
     var title: String
     var detail: String
     var warning = false
+    var compact = false
 
     var body: some View {
-        VStack(spacing: 12) {
-            CloudHero(symbol: symbol, warning: warning)
-                .padding(.bottom, 4)
+        VStack(spacing: compact ? 8 : 12) {
+            CloudHero(symbol: symbol, warning: warning, size: compact ? 56 : 80)
+                .padding(.bottom, compact ? 0 : 4)
             Text(title)
                 .font(.system(.title, design: .rounded, weight: .bold))
                 .foregroundStyle(Theme.text)
@@ -388,33 +387,28 @@ private struct ProblemText: View {
 /// One box per digit, drawn over a single real text field so AutoFill, paste and VoiceOver work.
 private struct CodeField: View {
     @Binding var code: String
+    @Binding var focused: Bool
     var failed: Bool
-    var focused: FocusState<Bool>.Binding
+    var locked: Bool
 
     var body: some View {
         ZStack {
             HStack(spacing: 6) {
                 ForEach(0..<SignInCode.length, id: \.self) { index in
+                    if index == SignInCode.length / 2 { Color.clear.frame(width: 2, height: 1) }
                     box(index)
-                        .padding(.leading, index == SignInCode.length / 2 ? 8 : 0)
                 }
             }
+            .allowsHitTesting(false)
             .accessibilityHidden(true)
-            TextField("", text: $code)
-                .keyboardType(.numberPad)
-                .textContentType(.oneTimeCode)
-                .focused(focused)
-                .foregroundStyle(.clear)
-                .tint(.clear)
-                .frame(maxWidth: .infinity, minHeight: 56)
-                .contentShape(Rectangle())
-                .accessibilityLabel("Sign-in code")
+            CodeInput(code: $code, focused: $focused, locked: locked)
+                .frame(maxWidth: .infinity, minHeight: 56, maxHeight: 56)
         }
     }
 
     private func box(_ index: Int) -> some View {
         let digits = Array(code)
-        let current = focused.wrappedValue && index == min(digits.count, SignInCode.length - 1)
+        let current = focused && index == min(digits.count, SignInCode.length - 1)
         return Text(index < digits.count ? String(digits[index]) : "")
             .font(.system(size: 24, weight: .semibold, design: .rounded))
             .foregroundStyle(Theme.text)
@@ -425,6 +419,96 @@ private struct CodeField: View {
                     .stroke(failed ? Theme.destructive : (current ? Theme.accent : Theme.line),
                             lineWidth: failed || current ? 2 : 1)
             }
+    }
+}
+
+/// The text field behind the boxes. It is UIKit because the keyboard's code suggestion first types
+/// a space and then the code, and changing the text in between makes iOS drop the code. The field
+/// therefore keeps what iOS types, and only the digits in it are passed on.
+private struct CodeInput: UIViewRepresentable {
+    @Binding var code: String
+    @Binding var focused: Bool
+    var locked: Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> Field {
+        let field = Field()
+        field.keyboardType = .numberPad
+        field.textContentType = .oneTimeCode
+        field.textColor = .clear
+        field.tintColor = .clear
+        field.borderStyle = .none
+        field.accessibilityLabel = "Sign-in code"
+        field.delegate = context.coordinator
+        field.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .editingChanged)
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return field
+    }
+
+    func updateUIView(_ field: Field, context: Context) {
+        context.coordinator.parent = self
+        // Only a change made elsewhere, such as Paste or clearing a wrong code, is written back.
+        if SignInCode.clean(field.text ?? "") != code { field.text = code }
+        field.wantsFocus = focused
+        if focused, !field.isFirstResponder, field.window != nil {
+            DispatchQueue.main.async { if field.wantsFocus { field.becomeFirstResponder() } }
+        }
+    }
+
+    final class Field: UITextField {
+        var wantsFocus = false
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil, wantsFocus else { return }
+            DispatchQueue.main.async { [weak self] in
+                if self?.wantsFocus == true { self?.becomeFirstResponder() }
+            }
+        }
+    }
+
+    final class Coordinator: NSObject, UITextFieldDelegate {
+        var parent: CodeInput
+        /// A whole code that arrived at once. It replaces anything already typed.
+        private var incoming: String?
+
+        init(_ parent: CodeInput) { self.parent = parent }
+
+        func textField(_ field: UITextField, shouldChangeCharactersIn range: NSRange,
+                       replacementString string: String) -> Bool {
+            guard !parent.locked else { return false }
+            incoming = nil
+            let digits = SignInCode.clean(string)
+            if digits.count == SignInCode.length {
+                incoming = digits
+            } else if string.count == 1, digits.count == 1, range.length == 0 {
+                return SignInCode.clean(field.text ?? "").count < SignInCode.length
+            }
+            return true
+        }
+
+        @objc func changed(_ field: UITextField) {
+            let digits = incoming ?? SignInCode.clean(field.text ?? "")
+            incoming = nil
+            // Tidy up once a whole code is in. Before that, AutoFill may still be typing.
+            if digits.count == SignInCode.length, field.text != digits {
+                DispatchQueue.main.async { [weak self] in
+                    if self?.parent.code == digits { field.text = digits }
+                }
+            }
+            if parent.code != digits { parent.code = digits }
+        }
+
+        func textFieldDidBeginEditing(_ field: UITextField) {
+            if !parent.focused { parent.focused = true }
+        }
+
+        func textFieldDidEndEditing(_ field: UITextField) {
+            (field as? Field)?.wantsFocus = false
+            if parent.focused { parent.focused = false }
+        }
     }
 }
 

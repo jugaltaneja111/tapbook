@@ -242,15 +242,10 @@ final class CloudSync {
     private init() {
         session = config == nil ? nil : CloudSession.load()
         email = session?.email
-        let waiting = session == nil && config != nil ? PendingSignIn.load() : nil
-        pending = waiting
-        if session != nil {
-            phase = .ready
-        } else if let waiting {
-            phase = .codeSent(waiting.email)
-        } else {
-            phase = .signedOut
-        }
+        phase = session == nil ? .signedOut : .ready
+        // An earlier test build kept an unfinished sign-in here.
+        for key in ["cloud.pendingEmail", "cloud.pendingSentAt"] { UserDefaults.standard.removeObject(forKey: key) }
+        if session == nil { UserDefaults.standard.removeObject(forKey: Self.lastEmailKey) }
     }
 
     private var client: CloudClient? { config.map { CloudClient(config: $0) } }
@@ -267,7 +262,7 @@ final class CloudSync {
 
     private static let lastEmailKey = "cloud.lastEmail"
 
-    /// The address used last time on this device, to fill in the email step.
+    /// The account that was signed in, to fill in the email step when it has to sign in again.
     var lastEmail: String { UserDefaults.standard.string(forKey: Self.lastEmailKey) ?? "" }
 
     @discardableResult
@@ -281,10 +276,7 @@ final class CloudSync {
         defer { isWorking = false }
         do {
             try await client.sendCode(to: trimmed)
-            let sent = PendingSignIn(email: trimmed, sentAt: Date())
-            sent.save()
-            UserDefaults.standard.set(trimmed, forKey: Self.lastEmailKey)
-            pending = sent
+            pending = PendingSignIn(email: trimmed, sentAt: Date())
             phase = .codeSent(trimmed)
             return true
         } catch {
@@ -304,7 +296,7 @@ final class CloudSync {
             fresh.save()
             session = fresh
             email = fresh.email
-            PendingSignIn.clear()
+            UserDefaults.standard.set(fresh.email, forKey: Self.lastEmailKey)
             pending = nil
             needsSignIn = false
             lastSynced = nil
@@ -321,7 +313,6 @@ final class CloudSync {
     }
 
     func startOver() {
-        PendingSignIn.clear()
         pending = nil
         phase = .signedOut
         problem = nil
@@ -340,6 +331,7 @@ final class CloudSync {
     func signOut() async {
         if let session, let client { await client.signOut(session) }
         CloudSession.delete()
+        UserDefaults.standard.removeObject(forKey: Self.lastEmailKey)
         session = nil
         email = nil
         lastSynced = nil

@@ -156,12 +156,13 @@ extension CloudSync {
 struct CloudHero: View {
     var symbol: String
     var warning = false
+    var size: CGFloat = 80
 
     var body: some View {
         Image(systemName: symbol)
-            .font(.system(size: 34, weight: .semibold))
+            .font(.system(size: size * 0.42, weight: .semibold))
             .foregroundStyle(warning ? Theme.destructive : Theme.accent)
-            .frame(width: 80, height: 80)
+            .frame(width: size, height: size)
             .background((warning ? Theme.destructive : Theme.accent).opacity(0.15), in: Circle())
             .accessibilityHidden(true)
     }

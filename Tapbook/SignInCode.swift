@@ -34,42 +34,17 @@ enum SignInEmail {
     }
 }
 
-/// A code that was emailed but not entered yet. Kept so that leaving for the email app and coming
-/// back, even after iOS closed TapBook, returns to the code step. It never holds the code itself.
+/// A code that was emailed but not entered yet. Held in memory only, so closing TapBook cancels
+/// the sign-in.
 struct PendingSignIn: Equatable {
     static let resendDelay: TimeInterval = 60
-    static let lifetime: TimeInterval = 3600
 
     var email: String
     var sentAt: Date
 
-    func isUsable(at now: Date) -> Bool {
-        let age = now.timeIntervalSince(sentAt)
-        return age >= 0 && age < Self.lifetime
-    }
-
     func secondsUntilResend(at now: Date) -> Int {
         let left = Self.resendDelay - now.timeIntervalSince(sentAt)
         return Int(min(max(left, 0), Self.resendDelay).rounded(.up))
-    }
-
-    private static let emailKey = "cloud.pendingEmail"
-    private static let sentKey = "cloud.pendingSentAt"
-
-    static func load(from defaults: UserDefaults = .standard, now: Date = Date()) -> PendingSignIn? {
-        guard let email = defaults.string(forKey: emailKey) else { return nil }
-        let pending = PendingSignIn(email: email, sentAt: Date(timeIntervalSince1970: defaults.double(forKey: sentKey)))
-        return pending.isUsable(at: now) ? pending : nil
-    }
-
-    func save(to defaults: UserDefaults = .standard) {
-        defaults.set(email, forKey: Self.emailKey)
-        defaults.set(sentAt.timeIntervalSince1970, forKey: Self.sentKey)
-    }
-
-    static func clear(from defaults: UserDefaults = .standard) {
-        defaults.removeObject(forKey: emailKey)
-        defaults.removeObject(forKey: sentKey)
     }
 }
 
