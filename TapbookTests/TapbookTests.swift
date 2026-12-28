@@ -1430,6 +1430,148 @@ final class TapbookTests: XCTestCase {
         XCTAssertEqual(store.categories().count, 8)
     }
 
+    // MARK: Cloud rows
+
+    func testCloudTimeKeepsMicrosecondsAndReadsPostgresFormats() throws {
+        let seconds = 1_766_860_000.123456
+        let text = CloudTime.string(seconds)
+        XCTAssertTrue(text.hasSuffix(".123456Z"), text)
+        XCTAssertEqual(try XCTUnwrap(CloudTime.seconds(text)), seconds, accuracy: 0.000001)
+        XCTAssertEqual(try XCTUnwrap(CloudTime.seconds("2025-12-27T18:25:10.5+00:00")), 1_766_859_910.5, accuracy: 0.000001)
+        XCTAssertEqual(try XCTUnwrap(CloudTime.seconds("2025-12-27T18:25:10+00")), 1_766_859_910, accuracy: 0.000001)
+        XCTAssertEqual(try XCTUnwrap(CloudTime.seconds("2025-12-27T23:55:10+05:30")), 1_766_859_910, accuracy: 0.000001)
+        XCTAssertNil(CloudTime.seconds("yesterday"))
+        XCTAssertEqual(CloudTime.string(10.9999999), "1970-01-01T00:00:11.000000Z")
+    }
+
+    func testCloudRowsCarryHiddenRowsAndExactAmounts() throws {
+        let store = try makeStore()
+        let saved = try store.addTransaction(sample(amount: DecimalCoding.decode("1234.56")!, note: "Rent", date: date(2025, 3, 5)))
+        _ = try store.deleteTransaction(id: saved.id)
+        let rows = try store.cloudRows(for: [
+            SyncChange(entity: .transactions, rowID: saved.id, changedAt: 0),
+            SyncChange(entity: .wallets, rowID: SeedID.cash, changedAt: 0),
+            SyncChange(entity: .settings, rowID: "settings", changedAt: 1_700_000_000)
+        ])
+        let expense = try XCTUnwrap(rows[.transactions]?.first)
+        XCTAssertEqual(expense["amount"] as? String, "1234.56")
+        XCTAssertEqual(expense["note"] as? String, "Rent")
+        XCTAssertNotNil(expense["deleted_at"] as? String)
+        let cash = try XCTUnwrap(rows[.wallets]?.first)
+        XCTAssertEqual(cash["is_default"] as? Bool, true)
+        XCTAssertTrue(cash["budget_amount"] is NSNull)
+        XCTAssertTrue(cash["deleted_at"] is NSNull)
+        let settings = try XCTUnwrap(rows[.settings]?.first)
+        XCTAssertEqual(settings["currency_code"] as? String, "INR")
+        XCTAssertEqual(settings["updated_at"] as? String, CloudTime.string(1_700_000_000))
+        // Every row of a table has the same keys, as Supabase's bulk insert needs.
+        XCTAssertEqual(Set(expense.keys).count, 11)
+    }
+
+    func testCloudRowsApplyQuietlyAndKeepANewerLocalEdit() throws {
+        let store = try makeStore()
+        var mine = try store.addTransaction(sample(amount: 10, note: "Mine", date: date(2025, 3, 5)))
+        try store.clearSyncChanges(store.pendingSyncChanges())
+        let remoteNew = cloudExpense(id: "from-ipad", amount: "42.10", note: "Lunch", updated: date(2025, 3, 6).timeIntervalSince1970)
+        try store.applyCloudRows(.transactions, rows: [remoteNew])
+        XCTAssertEqual(store.transaction(id: "from-ipad")?.amount, DecimalCoding.decode("42.10"))
+        XCTAssertTrue(try store.pendingSyncChanges().isEmpty)
+
+        // A newer unsent edit here wins over an older copy from the cloud.
+        mine.note = "Edited here"
+        try store.updateTransaction(mine)
+        let older = cloudExpense(id: mine.id, amount: "10", note: "Old", updated: date(2025, 3, 1).timeIntervalSince1970)
+        try store.applyCloudRows(.transactions, rows: [older])
+        XCTAssertEqual(store.transaction(id: mine.id)?.note, "Edited here")
+        XCTAssertEqual(try store.pendingSyncChanges().map(\.rowID), [mine.id])
+
+        // A newer copy from the cloud replaces it, and the local change is dropped.
+        let newer = cloudExpense(id: mine.id, amount: "11", note: "From iPad", updated: Date().addingTimeInterval(60).timeIntervalSince1970)
+        try store.applyCloudRows(.transactions, rows: [newer])
+        XCTAssertEqual(store.transaction(id: mine.id)?.note, "From iPad")
+        XCTAssertTrue(try store.pendingSyncChanges().isEmpty)
+
+        // A delete from the cloud hides the expense.
+        var gone = newer
+        gone["deleted_at"] = CloudTime.string(Date().addingTimeInterval(61).timeIntervalSince1970)
+        gone["updated_at"] = gone["deleted_at"]
+        try store.applyCloudRows(.transactions, rows: [gone])
+        XCTAssertNil(store.transaction(id: mine.id))
+        XCTAssertTrue(try store.pendingSyncChanges().isEmpty)
+    }
+
+    func testCloudSettingsApplyButKeepTheLastWalletOnThisDevice() throws {
+        let store = try makeStore()
+        _ = try store.addTransaction(sample(amount: 5, wallet: SeedID.bank, date: date(2025, 3, 5)))
+        try store.clearSyncChanges(store.pendingSyncChanges())
+        try store.applyCloudRows(.settings, rows: [[
+            "currency_code": "USD", "monthly_budget": "900", "cycle_start_day": 15,
+            "budget_scope": "perWallet", "updated_at": CloudTime.string(Date().timeIntervalSince1970), "server_rev": 7
+        ]])
+        let settings = store.settings()
+        XCTAssertEqual(settings.currencyCode, "USD")
+        XCTAssertEqual(settings.monthlyBudget, 900)
+        XCTAssertEqual(settings.cycleStartDay, 15)
+        XCTAssertEqual(settings.budgetScope, .perWallet)
+        XCTAssertEqual(settings.lastWalletID, SeedID.bank)
+        XCTAssertTrue(try store.pendingSyncChanges().isEmpty)
+    }
+
+    func testTidyBringsBackAWalletAnExpenseStillUsesAndKeepsOneDefault() throws {
+        let store = try makeStore()
+        let travel = try store.addWallet(name: "Travel", emoji: "✈️", colorHex: "4C8DFF", budget: nil)
+        let entry = try store.addTransaction(sample(amount: 5, wallet: travel.id, date: date(2025, 3, 5)))
+        let hidden = cloudWallet(id: travel.id, name: "Travel", isDefault: true, deleted: Date().addingTimeInterval(30).timeIntervalSince1970)
+        try store.applyCloudRows(.wallets, rows: [hidden])
+        XCTAssertFalse(store.wallets(includeArchived: true).contains { $0.id == travel.id })
+        try store.tidyAfterCloudPull()
+        XCTAssertTrue(store.wallets(includeArchived: true).contains { $0.id == travel.id })
+        XCTAssertNotNil(store.transaction(id: entry.id))
+        XCTAssertEqual(store.wallets(includeArchived: false).filter(\.isDefault).count, 1)
+        XCTAssertTrue(try store.pendingSyncChanges().contains { $0.rowID == travel.id })
+    }
+
+    func testFirstSyncHelpers() throws {
+        let store = try makeStore()
+        XCTAssertTrue(try store.isBlankForCloud())
+        try store.clearAllSyncChanges()
+        try store.listEverythingForCloud(includeSettings: false)
+        XCTAssertEqual(try store.pendingSyncChanges().count, 11)
+        try store.listEverythingForCloud(includeSettings: true)
+        XCTAssertEqual(try store.pendingSyncChanges().count, 12)
+        _ = try store.addTransaction(sample(amount: 5, date: date(2025, 3, 5)))
+        XCTAssertFalse(try store.isBlankForCloud())
+
+        try store.setCloudCursor(.wallets, 41)
+        XCTAssertEqual(store.cloudCursor(.wallets), 41)
+        try store.resetCloudCursors()
+        XCTAssertEqual(store.cloudCursor(.wallets), 0)
+        XCTAssertEqual(ExpenseStore.highestRevision(in: [["server_rev": 3], ["server_rev": NSNumber(value: 9)]]), 9)
+
+        try store.hideRowsMissingFromCloud(.wallets, keeping: [SeedID.cash])
+        XCTAssertEqual(store.wallets(includeArchived: true).map(\.id), [SeedID.cash])
+    }
+
+    private func cloudExpense(id: String, amount: String, note: String, updated: Double) -> CloudRow {
+        [
+            "id": id, "wallet_id": SeedID.cash, "category_id": SeedID.food, "amount": amount,
+            "is_credit": false, "note": note,
+            "occurred_at": CloudTime.string(date(2025, 3, 5).timeIntervalSince1970),
+            "created_at": CloudTime.string(updated), "updated_at": CloudTime.string(updated),
+            "source": "app", "deleted_at": NSNull(), "server_rev": 1
+        ]
+    }
+
+    private func cloudWallet(id: String, name: String, isDefault: Bool, deleted: Double?) -> CloudRow {
+        let stamp = deleted ?? Date().timeIntervalSince1970
+        return [
+            "id": id, "name": name, "emoji": "✈️", "color_hex": "4C8DFF", "sort_order": 3,
+            "is_archived": false, "is_default": isDefault, "budget_amount": NSNull(),
+            "created_at": CloudTime.string(stamp), "updated_at": CloudTime.string(stamp),
+            "deleted_at": deleted.map { CloudTime.string($0) as Any } ?? NSNull(), "server_rev": 2
+        ]
+    }
+
     func testChangeTimeNeverMovesBackwardsAndOldTriggersAreReplaced() throws {
         let store = try makeStore()
         let db = try rawDatabase(store)

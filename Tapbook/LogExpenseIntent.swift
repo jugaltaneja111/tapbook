@@ -150,6 +150,8 @@ struct LogExpenseIntent: AppIntent {
         // Success finishes silently. A repeat that was not written must not look like a save.
         guard outcome.saved else { throw StoreError.invalid(outcome.message) }
         WidgetCenter.shared.reloadAllTimelines()
+        // Start the upload now. If iOS stops the app first, the expense waits in the change list.
+        Task { @MainActor in CloudSync.shared.syncSoon(after: 0) }
         return .result()
     }
 }
@@ -237,6 +239,8 @@ struct CalculatedExpenseIntent: AppIntent {
         // Success finishes silently. A repeat that was not written must not look like a save.
         guard outcome.saved else { throw StoreError.invalid(outcome.message) }
         WidgetCenter.shared.reloadAllTimelines()
+        // Start the upload now. If iOS stops the app first, the expense waits in the change list.
+        Task { @MainActor in CloudSync.shared.syncSoon(after: 0) }
         return .result()
     }
 }

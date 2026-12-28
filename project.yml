@@ -36,6 +36,10 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.tapbook.ios
         PRODUCT_NAME: Tapbook
+        # Filled from the SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY secrets by build-ipa.sh.
+        # Left empty, the build has no cloud sync.
+        TAPBOOK_CLOUD_URL: ""
+        TAPBOOK_CLOUD_KEY: ""
         SWIFT_REFLECTION_METADATA_LEVEL: all
         INFOPLIST_FILE: Tapbook/Info.plist
         CODE_SIGN_ENTITLEMENTS: Shared/Tapbook.entitlements

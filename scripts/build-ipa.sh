@@ -42,6 +42,8 @@ xcodebuild \
   CODE_SIGNING_REQUIRED=NO \
   CODE_SIGN_IDENTITY="" \
   DEVELOPMENT_TEAM="" \
+  TAPBOOK_CLOUD_URL="${SUPABASE_URL:-}" \
+  TAPBOOK_CLOUD_KEY="${SUPABASE_PUBLISHABLE_KEY:-}" \
   build
 
 APP="$(find "$ROOT/build/release/Build/Products" -maxdepth 2 -type d -name "Tapbook.app" | head -n 1)"
@@ -56,6 +58,18 @@ WIDGET="${APP}/PlugIns/TapbookWidgets.appex"
 test -d "${WIDGET}"
 test -f "${APP}/Tapbook"
 test -f "${WIDGET}/TapbookWidgets"
+
+# Cloud sync is on only when both secrets reached the build. Say which, without printing them.
+cloud_url="$(/usr/libexec/PlistBuddy -c 'Print :TapbookCloudURL' "${APP}/Info.plist" 2>/dev/null || true)"
+if [[ -n "${SUPABASE_URL:-}" && -n "${SUPABASE_PUBLISHABLE_KEY:-}" ]]; then
+  if [[ "${cloud_url}" != "${SUPABASE_URL}" ]]; then
+    echo "::error::The Supabase URL didn't reach the app's Info.plist."
+    exit 1
+  fi
+  echo "Cloud sync: on"
+else
+  echo "Cloud sync: off (SUPABASE_URL or SUPABASE_PUBLISHABLE_KEY is not set)"
+fi
 
 STAGE="$(mktemp -d)"
 trap 'rm -rf "${STAGE}"' EXIT

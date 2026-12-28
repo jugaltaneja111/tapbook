@@ -1220,3 +1220,422 @@ struct SyncChange: Equatable, Hashable {
     /// Seconds since 1970, exactly as SQLite stored it, so clearing it matches the same row.
     var changedAt: Double
 }
+
+// MARK: - Cloud sync rows
+
+/// A row as Supabase's REST API sends and receives it.
+typealias CloudRow = [String: Any]
+
+/// Times go to Postgres as UTC text with microseconds, so a round trip keeps the order of edits.
+enum CloudTime {
+    private static let formatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        return formatter
+    }()
+
+    static func string(_ seconds: Double) -> String {
+        var whole = seconds.rounded(.down)
+        var micros = Int(((seconds - whole) * 1_000_000).rounded())
+        if micros >= 1_000_000 {
+            whole += 1
+            micros -= 1_000_000
+        }
+        let base = formatter.string(from: Date(timeIntervalSince1970: whole))
+        return String(base.dropLast()) + String(format: ".%06dZ", micros)
+    }
+
+    static func seconds(_ text: String) -> Double? {
+        var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var fraction = 0.0
+        if let dot = trimmed.firstIndex(of: ".") {
+            var end = trimmed.index(after: dot)
+            while end < trimmed.endIndex, trimmed[end].isASCII, trimmed[end].isNumber {
+                end = trimmed.index(after: end)
+            }
+            let digits = trimmed[trimmed.index(after: dot)..<end]
+            fraction = Double("0." + digits) ?? 0
+            trimmed.removeSubrange(dot..<end)
+        }
+        // Postgres may send "+00" or "+0000"; the formatter wants "+00:00".
+        if let sign = trimmed.lastIndex(where: { $0 == "+" || $0 == "-" }),
+           sign > (trimmed.firstIndex(of: "T") ?? trimmed.startIndex) {
+            let zone = trimmed[trimmed.index(after: sign)...]
+            if zone.count == 2 { trimmed += ":00" }
+            if zone.count == 4, !zone.contains(":") {
+                trimmed.insert(":", at: trimmed.index(trimmed.endIndex, offsetBy: -2))
+            }
+        }
+        guard let date = formatter.date(from: trimmed) else { return nil }
+        return date.timeIntervalSince1970 + fraction
+    }
+
+    static func value(_ any: Any?) -> Double? {
+        guard let text = any as? String else { return nil }
+        return seconds(text)
+    }
+}
+
+/// What a cloud pass found when this device first syncs with an account.
+enum FirstSyncSituation: Equatable {
+    /// The account has nothing yet: upload this device.
+    case cloudEmpty
+    /// This device has only the starter lists and no expenses: take the account's copy.
+    case deviceBlank
+    /// Both have data: the person chooses.
+    case bothHaveData
+}
+
+extension ExpenseStore {
+    /// Columns read back from Supabase. Amounts come as text so no digit is lost.
+    static let cloudSelect: [SyncEntity: String] = [
+        .wallets: "id,name,emoji,color_hex,sort_order,is_archived,is_default,budget_amount::text,created_at,updated_at,deleted_at,server_rev",
+        .categories: "id,name,emoji,color_hex,sort_order,created_at,updated_at,deleted_at,server_rev",
+        .transactions: "id,wallet_id,category_id,amount::text,is_credit,note,occurred_at,created_at,updated_at,source,deleted_at,server_rev",
+        .settings: "currency_code,monthly_budget::text,cycle_start_day,budget_scope,updated_at,server_rev"
+    ]
+
+    /// Pull order: lists before the expenses that use them.
+    static let cloudOrder: [SyncEntity] = [.settings, .wallets, .categories, .transactions]
+
+    private static func nullable(_ value: String?) -> Any {
+        if let value { return value }
+        return NSNull()
+    }
+
+    private static func nullableTime(_ value: Double?) -> Any {
+        if let value { return CloudTime.string(value) }
+        return NSNull()
+    }
+
+    /// The rows behind these changes, hidden ones included, shaped for Supabase. The caller adds user_id.
+    func cloudRows(for changes: [SyncChange]) throws -> [SyncEntity: [CloudRow]] {
+        try sync {
+            var result: [SyncEntity: [CloudRow]] = [:]
+            for change in changes {
+                switch change.entity {
+                case .settings:
+                    let settings = try settingsUnlocked()
+                    result[.settings] = [[
+                        "currency_code": settings.currencyCode,
+                        "monthly_budget": Self.nullable(settings.monthlyBudget.map(DecimalCoding.encode)),
+                        "cycle_start_day": settings.cycleStartDay,
+                        "budget_scope": settings.budgetScope.rawValue,
+                        "updated_at": CloudTime.string(change.changedAt)
+                    ]]
+                case .wallets:
+                    guard let row = try db.query("SELECT * FROM wallets WHERE id = ?", [.text(change.rowID)]).first else { continue }
+                    result[.wallets, default: []].append([
+                        "id": row.text("id"),
+                        "name": row.text("name"),
+                        "emoji": row.text("emoji"),
+                        "color_hex": row.text("color_hex"),
+                        "sort_order": Int(row.int("sort_order")),
+                        "is_archived": row.int("is_archived") != 0,
+                        "is_default": row.int("is_default") != 0,
+                        "budget_amount": Self.nullable(row.optionalText("budget_amount")),
+                        "created_at": CloudTime.string(row.double("created_at")),
+                        "updated_at": CloudTime.string(row.double("updated_at")),
+                        "deleted_at": Self.nullableTime(row.optionalDouble("deleted_at"))
+                    ])
+                case .categories:
+                    guard let row = try db.query("SELECT * FROM categories WHERE id = ?", [.text(change.rowID)]).first else { continue }
+                    result[.categories, default: []].append([
+                        "id": row.text("id"),
+                        "name": row.text("name"),
+                        "emoji": row.text("emoji"),
+                        "color_hex": row.text("color_hex"),
+                        "sort_order": Int(row.int("sort_order")),
+                        "created_at": CloudTime.string(row.double("created_at")),
+                        "updated_at": CloudTime.string(row.double("updated_at")),
+                        "deleted_at": Self.nullableTime(row.optionalDouble("deleted_at"))
+                    ])
+                case .transactions:
+                    guard let row = try db.query("SELECT * FROM transactions WHERE id = ?", [.text(change.rowID)]).first else { continue }
+                    result[.transactions, default: []].append([
+                        "id": row.text("id"),
+                        "wallet_id": row.text("wallet_id"),
+                        "category_id": row.text("category_id"),
+                        "amount": row.text("amount"),
+                        "is_credit": row.int("is_credit") != 0,
+                        "note": row.text("note"),
+                        "occurred_at": CloudTime.string(row.double("occurred_at")),
+                        "created_at": CloudTime.string(row.double("created_at")),
+                        "updated_at": CloudTime.string(row.double("updated_at")),
+                        "source": row.optionalText("source") ?? TransactionSource.app,
+                        "deleted_at": Self.nullableTime(row.optionalDouble("deleted_at"))
+                    ])
+                }
+            }
+            return result
+        }
+    }
+
+    /// Writes rows that came from the cloud, quietly, so they are not sent back. A row with a newer
+    /// unsent change on this device is skipped; the push sends that change instead. Returns the ids
+    /// it saw, applied or not.
+    @discardableResult
+    func applyCloudRows(_ entity: SyncEntity, rows: [CloudRow]) throws -> [String] {
+        guard !rows.isEmpty else { return [] }
+        var seen: [String] = []
+        var changed = false
+        try sync {
+            try inTransaction {
+                try setMeta("sync.applying", "1")
+                defer { try? db.run("DELETE FROM meta WHERE key = 'sync.applying'", []) }
+                for row in rows {
+                    if entity == .settings {
+                        if try applyCloudSettingsUnlocked(row) { changed = true }
+                        continue
+                    }
+                    guard let id = row["id"] as? String, !id.isEmpty,
+                          let updated = CloudTime.value(row["updated_at"]),
+                          let created = CloudTime.value(row["created_at"]) else { continue }
+                    seen.append(id)
+                    let pending = try db.query(
+                        "SELECT changed_at FROM sync_outbox WHERE entity = ? AND row_id = ?",
+                        [.text(entity.rawValue), .text(id)]
+                    ).first
+                    if pending != nil,
+                       let local = try db.query("SELECT updated_at FROM \(entity.rawValue) WHERE id = ?", [.text(id)]).first,
+                       local.double("updated_at") > updated {
+                        continue
+                    }
+                    let deleted: SQLiteValue = CloudTime.value(row["deleted_at"]).map { SQLiteValue.double($0) } ?? SQLiteValue.null
+                    switch entity {
+                    case .wallets:
+                        guard let name = row["name"] as? String, let emoji = row["emoji"] as? String,
+                              let color = row["color_hex"] as? String else { continue }
+                        let budget: SQLiteValue = (row["budget_amount"] as? String)
+                            .flatMap(DecimalCoding.decode).map { SQLiteValue.text(DecimalCoding.encode($0)) } ?? SQLiteValue.null
+                        try db.run(
+                            """
+                            INSERT INTO wallets (id, name, emoji, color_hex, sort_order, is_archived, is_default, budget_amount, created_at, updated_at, deleted_at)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            ON CONFLICT(id) DO UPDATE SET
+                              name = excluded.name, emoji = excluded.emoji, color_hex = excluded.color_hex,
+                              sort_order = excluded.sort_order, is_archived = excluded.is_archived, is_default = excluded.is_default,
+                              budget_amount = excluded.budget_amount, created_at = excluded.created_at,
+                              updated_at = excluded.updated_at, deleted_at = excluded.deleted_at
+                            """,
+                            [.text(id), .text(name), .text(emoji), .text(color), .int(Self.int(row["sort_order"])),
+                             .int(Self.bool(row["is_archived"]) ? 1 : 0), .int(Self.bool(row["is_default"]) ? 1 : 0),
+                             budget, .double(created), .double(updated), deleted]
+                        )
+                    case .categories:
+                        guard let name = row["name"] as? String, let emoji = row["emoji"] as? String,
+                              let color = row["color_hex"] as? String else { continue }
+                        try db.run(
+                            """
+                            INSERT INTO categories (id, name, emoji, color_hex, sort_order, created_at, updated_at, deleted_at)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                            ON CONFLICT(id) DO UPDATE SET
+                              name = excluded.name, emoji = excluded.emoji, color_hex = excluded.color_hex,
+                              sort_order = excluded.sort_order, created_at = excluded.created_at,
+                              updated_at = excluded.updated_at, deleted_at = excluded.deleted_at
+                            """,
+                            [.text(id), .text(name), .text(emoji), .text(color), .int(Self.int(row["sort_order"])),
+                             .double(created), .double(updated), deleted]
+                        )
+                    case .transactions:
+                        guard let wallet = row["wallet_id"] as? String, let category = row["category_id"] as? String,
+                              let amountText = row["amount"] as? String, let amount = DecimalCoding.decode(amountText),
+                              let occurred = CloudTime.value(row["occurred_at"]) else { continue }
+                        try db.run(
+                            """
+                            INSERT INTO transactions (id, wallet_id, category_id, amount, is_credit, note, occurred_at, created_at, updated_at, source, deleted_at)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            ON CONFLICT(id) DO UPDATE SET
+                              wallet_id = excluded.wallet_id, category_id = excluded.category_id, amount = excluded.amount,
+                              is_credit = excluded.is_credit, note = excluded.note, occurred_at = excluded.occurred_at,
+                              created_at = excluded.created_at, updated_at = excluded.updated_at, source = excluded.source,
+                              deleted_at = excluded.deleted_at
+                            """,
+                            [.text(id), .text(wallet), .text(category), .text(DecimalCoding.encode(amount)),
+                             .int(Self.bool(row["is_credit"]) ? 1 : 0), .text(row["note"] as? String ?? ""),
+                             .double(occurred), .double(created), .double(updated),
+                             .text(row["source"] as? String ?? TransactionSource.app), deleted]
+                        )
+                    case .settings:
+                        continue
+                    }
+                    try db.run("DELETE FROM sync_outbox WHERE entity = ? AND row_id = ?", [.text(entity.rawValue), .text(id)])
+                    changed = true
+                }
+            }
+        }
+        if changed { didMutate() }
+        return seen
+    }
+
+    private func applyCloudSettingsUnlocked(_ row: CloudRow) throws -> Bool {
+        guard let updated = CloudTime.value(row["updated_at"]),
+              let currency = row["currency_code"] as? String else { return false }
+        if let pending = try db.query("SELECT changed_at FROM sync_outbox WHERE entity = 'settings' AND row_id = 'settings'").first,
+           pending.double("changed_at") > updated {
+            return false
+        }
+        var settings = try settingsUnlocked()
+        settings.currencyCode = currency
+        settings.monthlyBudget = (row["monthly_budget"] as? String).flatMap(DecimalCoding.decode)
+        settings.cycleStartDay = Self.int(row["cycle_start_day"]).clamped(1, 31)
+        settings.budgetScope = BudgetScope(rawValue: row["budget_scope"] as? String ?? "") ?? .overall
+        try saveSettingsUnlocked(settings)
+        try db.execute("DELETE FROM sync_outbox WHERE entity = 'settings' AND row_id = 'settings'")
+        return true
+    }
+
+    private static func int(_ any: Any?) -> Int64 {
+        if let number = any as? NSNumber { return number.int64Value }
+        if let text = any as? String { return Int64(text) ?? 0 }
+        return 0
+    }
+
+    private static func bool(_ any: Any?) -> Bool {
+        if let flag = any as? Bool { return flag }
+        if let number = any as? NSNumber { return number.boolValue }
+        return false
+    }
+
+    /// The highest revision in these rows, so the next pull starts after it.
+    static func highestRevision(in rows: [CloudRow]) -> Int64? {
+        rows.map { int($0["server_rev"]) }.max()
+    }
+
+    /// After a pull: one default wallet, at least one wallet and category, and no live expense
+    /// that points at a hidden wallet or category. Repairs are local edits, so they sync out.
+    func tidyAfterCloudPull() throws {
+        try mutate {
+            try db.execute("""
+            UPDATE wallets SET deleted_at = NULL
+            WHERE deleted_at IS NOT NULL
+              AND id IN (SELECT wallet_id FROM transactions WHERE deleted_at IS NULL)
+            """)
+            try db.execute("""
+            UPDATE categories SET deleted_at = NULL
+            WHERE deleted_at IS NOT NULL
+              AND id IN (SELECT category_id FROM transactions WHERE deleted_at IS NULL)
+            """)
+            for table in ["wallets", "categories"] {
+                let live = try count("SELECT COUNT(*) AS n FROM \(table) WHERE deleted_at IS NULL", [])
+                if live == 0 {
+                    try db.execute("""
+                    UPDATE \(table) SET deleted_at = NULL
+                    WHERE id = (SELECT id FROM \(table) ORDER BY updated_at DESC LIMIT 1)
+                    """)
+                }
+            }
+            if try walletsUnlocked(includeArchived: false).isEmpty,
+               let newest = try db.query("SELECT id FROM wallets WHERE deleted_at IS NULL ORDER BY updated_at DESC LIMIT 1").first {
+                try db.run("UPDATE wallets SET is_archived = 0 WHERE id = ?", [.text(newest.text("id"))])
+            }
+            let defaults = try db.query("""
+            SELECT id FROM wallets WHERE deleted_at IS NULL AND is_archived = 0 AND is_default = 1
+            ORDER BY updated_at DESC
+            """)
+            if defaults.count > 1 {
+                try setDefaultUnlocked(id: defaults[0].text("id"))
+            } else {
+                try ensureDefaultUnlocked()
+            }
+        }
+    }
+
+    // MARK: Sync bookkeeping, kept in this database so a new install starts fresh
+
+    func syncValue(_ key: String) -> String? {
+        sync { try? meta("sync." + key) }
+    }
+
+    func setSyncValue(_ key: String, _ value: String?) throws {
+        try sync {
+            if let value {
+                try setMeta("sync." + key, value)
+            } else {
+                try db.run("DELETE FROM meta WHERE key = ?", [.text("sync." + key)])
+            }
+        }
+    }
+
+    func cloudCursor(_ entity: SyncEntity) -> Int64 {
+        Int64(syncValue("cursor." + entity.rawValue) ?? "") ?? 0
+    }
+
+    func setCloudCursor(_ entity: SyncEntity, _ revision: Int64) throws {
+        try setSyncValue("cursor." + entity.rawValue, String(revision))
+    }
+
+    func resetCloudCursors() throws {
+        for entity in SyncEntity.allCases { try setSyncValue("cursor." + entity.rawValue, nil) }
+    }
+
+    /// True when this device holds only the starter wallets and categories and no expenses.
+    func isBlankForCloud() throws -> Bool {
+        try sync {
+            let expenses = try count("SELECT COUNT(*) AS n FROM transactions WHERE deleted_at IS NULL", [])
+            guard expenses == 0 else { return false }
+            let seedWallets = [SeedID.cash, SeedID.bank, SeedID.card]
+            let seedCategories = [SeedID.food, SeedID.transport, SeedID.groceries, SeedID.shopping,
+                                  SeedID.bills, SeedID.health, SeedID.entertainment, SeedID.other]
+            let wallets = try walletsUnlocked(includeArchived: true).map(\.id)
+            let categories = try categoriesUnlocked().map(\.id)
+            return Set(wallets).isSubset(of: seedWallets) && Set(categories).isSubset(of: seedCategories)
+        }
+    }
+
+    /// Lists every row, hidden ones too, so the next push sends this whole device.
+    func listEverythingForCloud(includeSettings: Bool) throws {
+        try sync {
+            try inTransaction {
+                let now = Date().timeIntervalSince1970
+                for table in ["wallets", "categories", "transactions"] {
+                    try db.run("DELETE FROM sync_outbox WHERE entity = ?", [.text(table)])
+                    try db.run(
+                        "INSERT INTO sync_outbox (entity, row_id, changed_at) SELECT ?, id, ? FROM \(table)",
+                        [.text(table), .double(now)]
+                    )
+                }
+                try db.execute("DELETE FROM sync_outbox WHERE entity = 'settings'")
+                if includeSettings {
+                    try db.run(
+                        "INSERT INTO sync_outbox (entity, row_id, changed_at) VALUES ('settings', 'settings', ?)",
+                        [.double(now)]
+                    )
+                }
+            }
+        }
+    }
+
+    func clearAllSyncChanges() throws {
+        try sync { try db.execute("DELETE FROM sync_outbox") }
+    }
+
+    /// After a full pull that replaces this device: hide, quietly, the rows the account doesn't have.
+    func hideRowsMissingFromCloud(_ entity: SyncEntity, keeping ids: Set<String>) throws {
+        guard entity != .settings else { return }
+        var changed = false
+        try sync {
+            try inTransaction {
+                try setMeta("sync.applying", "1")
+                defer { try? db.run("DELETE FROM meta WHERE key = 'sync.applying'", []) }
+                let now = Date().timeIntervalSince1970
+                let live = try db.query("SELECT id FROM \(entity.rawValue) WHERE deleted_at IS NULL").map { $0.text("id") }
+                for id in live where !ids.contains(id) {
+                    try db.run(
+                        "UPDATE \(entity.rawValue) SET deleted_at = ?, updated_at = ? WHERE id = ?",
+                        [.double(now), .double(now), .text(id)]
+                    )
+                    changed = true
+                }
+            }
+        }
+        if changed { didMutate() }
+    }
+}
+
+private extension Int64 {
+    func clamped(_ low: Int64, _ high: Int64) -> Int {
+        Int(Swift.min(Swift.max(self, low), high))
+    }
+}

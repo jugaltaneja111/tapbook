@@ -181,6 +181,15 @@ struct SQLiteRow {
         }
     }
 
+    func optionalDouble(_ name: String) -> Double? {
+        switch values[name] {
+        case .null, .none:
+            return nil
+        default:
+            return double(name)
+        }
+    }
+
     func optionalText(_ name: String) -> String? {
         switch values[name] {
         case .null, .none:

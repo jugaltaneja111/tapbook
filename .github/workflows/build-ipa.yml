@@ -54,6 +54,10 @@ jobs:
           echo "$RUNNER_TEMP/$(dirname "$binary")" >> "$GITHUB_PATH"
 
       - name: Test, build, and package the IPA
+        env:
+          # The publishable key is meant to ship inside the app; row-level security guards the data.
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
         run: bash scripts/build-ipa.sh
 
       - name: Upload the IPA

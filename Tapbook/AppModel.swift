@@ -55,7 +55,10 @@ final class AppModel {
         do {
             store = try StoreHub.openShared()
             storage = StoreSync.status(for: StoreLocation.resolve())
-            StoreHub.onMutation = { [weak self] in self?.reload() }
+            StoreHub.onMutation = { [weak self] in
+                self?.reload()
+                Task { @MainActor in CloudSync.shared.noteLocalChange() }
+            }
             reload()
         } catch { loadError = error.localizedDescription }
     }
