@@ -127,7 +127,7 @@ final class TapbookTests: XCTestCase {
 
     func testFreshStoreSeedsWalletsCategoriesAndINR() throws {
         let store = try makeStore()
-        XCTAssertEqual(store.schemaVersion(), 2)
+        XCTAssertEqual(store.schemaVersion(), 3)
         XCTAssertEqual(store.wallets(includeArchived: false).map(\.name), ["Cash", "Bank / UPI", "Credit Card"])
         XCTAssertEqual(store.wallets(includeArchived: false).filter(\.isDefault).map(\.id), [SeedID.cash])
         XCTAssertEqual(store.categories().count, 8)
@@ -136,7 +136,7 @@ final class TapbookTests: XCTestCase {
         XCTAssertEqual(store.activeWalletID(), SeedID.cash)
         let again = try ExpenseStore(directory: store.directory, seedIfEmpty: true)
         XCTAssertEqual(again.wallets(includeArchived: true).count, 3)
-        XCTAssertEqual(again.schemaVersion(), 2)
+        XCTAssertEqual(again.schemaVersion(), 3)
     }
 
     func testRenameExistingWalletKeepsExpensesAndSettings() throws {
@@ -452,13 +452,13 @@ final class TapbookTests: XCTestCase {
         connection.close()
 
         let store = try ExpenseStore(directory: directory, seedIfEmpty: false)
-        XCTAssertEqual(store.schemaVersion(), 2)
+        XCTAssertEqual(store.schemaVersion(), 3)
         let legacy = try XCTUnwrap(store.transaction(id: "t"))
         XCTAssertEqual(legacy.source, TransactionSource.app)
         XCTAssertEqual(legacy.note, "legacy")
         XCTAssertEqual(legacy.amount, DecimalCoding.decode("12.50") ?? -1)
         let reopened = try ExpenseStore(directory: directory, seedIfEmpty: false)
-        XCTAssertEqual(reopened.schemaVersion(), 2)
+        XCTAssertEqual(reopened.schemaVersion(), 3)
         XCTAssertEqual(reopened.transaction(id: "t")?.note, "legacy")
         XCTAssertEqual(reopened.wallets(includeArchived: true).count, 1)
     }
@@ -472,11 +472,11 @@ final class TapbookTests: XCTestCase {
         connection.close()
 
         let store = try ExpenseStore(directory: directory)
-        XCTAssertEqual(store.schemaVersion(), 2)
+        XCTAssertEqual(store.schemaVersion(), 3)
         let saved = try store.addTransaction(sample(amount: 12, note: "Tea", date: date(2025, 3, 5), source: TransactionSource.siri))
         XCTAssertEqual(store.transaction(id: saved.id)?.source, TransactionSource.siri)
         let reopened = try ExpenseStore(directory: directory)
-        XCTAssertEqual(reopened.schemaVersion(), 2)
+        XCTAssertEqual(reopened.schemaVersion(), 3)
         XCTAssertEqual(reopened.transactions(range: nil, walletID: nil, categoryID: nil, search: nil).count, 1)
     }
 
@@ -1282,6 +1282,322 @@ final class TapbookTests: XCTestCase {
         let url = try ExportFiles.write(data: Data("not a backup".utf8), name: "Bad.tapbook", directory: scratch())
         XCTAssertThrowsError(try BackupSelection(file: url))
         XCTAssertNotNil(store.transaction(id: tx.id))
+    }
+
+    // MARK: Sync groundwork (schema 3)
+
+    func testDeletedExpenseIsHiddenKeptAndListedForSync() throws {
+        let store = try makeStore()
+        let saved = try store.addTransaction(sample(amount: 25, note: "Tea", date: date(2025, 3, 5)))
+        try store.clearSyncChanges(store.pendingSyncChanges())
+        XCTAssertTrue(try store.pendingSyncChanges().isEmpty)
+
+        let removed = try XCTUnwrap(try store.deleteTransaction(id: saved.id))
+        XCTAssertNil(store.transaction(id: saved.id))
+        XCTAssertTrue(store.transactions(range: nil, walletID: nil, categoryID: nil, search: nil).isEmpty)
+        XCTAssertTrue(try store.checkedArchive().transactions.isEmpty)
+        let db = try rawDatabase(store)
+        let row = try XCTUnwrap(try db.query("SELECT deleted_at, updated_at FROM transactions WHERE id = ?", [.text(saved.id)]).first)
+        XCTAssertNotNil(row.optionalText("deleted_at"))
+        XCTAssertEqual(try store.pendingSyncChanges().map(\.rowID), [saved.id])
+        XCTAssertEqual(try store.pendingSyncChanges().map(\.entity), [.transactions])
+
+        try store.restore(removed)
+        XCTAssertEqual(store.transaction(id: saved.id)?.note, "Tea")
+        let back = try XCTUnwrap(try db.query("SELECT deleted_at, updated_at FROM transactions WHERE id = ?", [.text(saved.id)]).first)
+        XCTAssertNil(back.optionalText("deleted_at"))
+        XCTAssertGreaterThanOrEqual(back.double("updated_at"), row.double("updated_at"))
+    }
+
+    func testDeletedWalletAndCategoryStayHiddenAndNamesCanBeReused() throws {
+        let store = try makeStore()
+        let wallet = try store.addWallet(name: "Travel", emoji: "✈️", colorHex: "4C8DFF", budget: nil)
+        let category = try store.addCategory(name: "Fuel", emoji: "⛽", colorHex: "F0B429")
+        try store.deleteWallet(id: wallet.id)
+        try store.deleteCategory(id: category.id)
+        XCTAssertFalse(store.wallets(includeArchived: true).contains { $0.id == wallet.id })
+        XCTAssertFalse(store.categories().contains { $0.id == category.id })
+        let again = try store.addWallet(name: "Travel", emoji: "✈️", colorHex: "4C8DFF", budget: nil)
+        XCTAssertEqual(store.wallets(includeArchived: true).filter { $0.name == "Travel" }.map(\.id), [again.id])
+        let pending = Set(try store.pendingSyncChanges().map(\.rowID))
+        XCTAssertTrue(pending.isSuperset(of: [wallet.id, category.id, again.id]))
+        // A wallet whose only expenses were deleted can be deleted too.
+        let spare = try store.addWallet(name: "Spare", emoji: "👛", colorHex: "34C759", budget: nil)
+        let entry = try store.addTransaction(sample(amount: 5, wallet: spare.id, date: date(2025, 3, 5)))
+        XCTAssertThrowsError(try store.deleteWallet(id: spare.id))
+        _ = try store.deleteTransaction(id: entry.id)
+        XCTAssertNoThrow(try store.deleteWallet(id: spare.id))
+    }
+
+    func testWalletAndCategoryEditsGetANewChangeTime() throws {
+        let store = try makeStore()
+        try store.clearSyncChanges(store.pendingSyncChanges())
+        let db = try rawDatabase(store)
+        let before = try XCTUnwrap(try db.query("SELECT updated_at FROM wallets WHERE id = ?", [.text(SeedID.bank)]).first).double("updated_at")
+        try store.reorderWallets(ids: [SeedID.bank, SeedID.cash, SeedID.card])
+        let after = try XCTUnwrap(try db.query("SELECT updated_at FROM wallets WHERE id = ?", [.text(SeedID.bank)]).first).double("updated_at")
+        XCTAssertGreaterThan(after, before)
+        var food = try XCTUnwrap(store.categories().first { $0.id == SeedID.food })
+        food.name = "Eating out"
+        try store.updateCategory(food)
+        let pending = try store.pendingSyncChanges()
+        XCTAssertTrue(pending.contains { $0.entity == .categories && $0.rowID == SeedID.food })
+        XCTAssertTrue(pending.contains { $0.entity == .wallets && $0.rowID == SeedID.bank })
+        XCTAssertFalse(pending.contains { $0.entity == .categories && $0.rowID == SeedID.transport })
+    }
+
+    func testOnlySyncedSettingsAreListedForSync() throws {
+        let store = try makeStore()
+        try store.clearSyncChanges(store.pendingSyncChanges())
+        _ = try store.addTransaction(sample(amount: 9, wallet: SeedID.bank, date: date(2025, 3, 5)))
+        XCTAssertFalse(try store.pendingSyncChanges().contains { $0.entity == .settings })
+        var settings = store.settings()
+        settings.currencyCode = "USD"
+        try store.save(settings: settings)
+        XCTAssertTrue(try store.pendingSyncChanges().contains { $0.entity == .settings && $0.rowID == "settings" })
+    }
+
+    func testClearingSyncChangesKeepsALaterEdit() throws {
+        let store = try makeStore()
+        var saved = try store.addTransaction(sample(amount: 12, date: date(2025, 3, 5)))
+        let sent = try store.pendingSyncChanges()
+        Thread.sleep(forTimeInterval: 0.01)
+        saved.amount = 13
+        try store.updateTransaction(saved)
+        try store.clearSyncChanges(sent)
+        XCTAssertEqual(try store.pendingSyncChanges().map(\.rowID), [saved.id])
+    }
+
+    func testRowsArrivingFromTheCloudAreNotListedAgain() throws {
+        let store = try makeStore()
+        let saved = try store.addTransaction(sample(amount: 12, date: date(2025, 3, 5)))
+        try store.clearSyncChanges(store.pendingSyncChanges())
+        let db = try rawDatabase(store)
+        try db.execute("INSERT INTO meta (key, value) VALUES ('sync.applying', '1')")
+        try db.run("UPDATE transactions SET note = 'from iPad', updated_at = 5 WHERE id = ?", [.text(saved.id)])
+        try db.execute("DELETE FROM meta WHERE key = 'sync.applying'")
+        XCTAssertTrue(try store.pendingSyncChanges().isEmpty)
+        let row = try XCTUnwrap(try db.query("SELECT updated_at FROM transactions WHERE id = ?", [.text(saved.id)]).first)
+        XCTAssertEqual(row.double("updated_at"), 5)
+        XCTAssertEqual(store.transaction(id: saved.id)?.note, "from iPad")
+    }
+
+    func testVersion1StoreUpgradesToSchema3AndListsEverythingForTheFirstUpload() throws {
+        let directory = scratch()
+        try ExpenseStore.makeVersion1Database(at: directory)
+        let connection = try SQLiteConnection(path: directory.appendingPathComponent("tapbook.sqlite").path)
+        let stamp = Date(timeIntervalSince1970: 1_700_000_000).timeIntervalSince1970
+        try connection.run(
+            "INSERT INTO wallets (id, name, emoji, color_hex, sort_order, is_archived, is_default, budget_amount, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [.text("w"), .text("Cash"), .text("💵"), .text("34C759"), .int(0), .int(0), .int(1), .null, .double(stamp)]
+        )
+        try connection.run(
+            "INSERT INTO categories (id, name, emoji, color_hex, sort_order, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            [.text("c"), .text("Food"), .text("🍔"), .text("FF5A36"), .int(0), .double(stamp)]
+        )
+        try connection.run(
+            "INSERT INTO transactions (id, wallet_id, category_id, amount, is_credit, note, occurred_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [.text("t"), .text("w"), .text("c"), .text("12.50"), .int(0), .text("legacy"), .double(stamp), .double(stamp), .double(stamp)]
+        )
+        connection.close()
+
+        let store = try ExpenseStore(directory: directory, seedIfEmpty: false)
+        XCTAssertEqual(store.schemaVersion(), 3)
+        XCTAssertEqual(store.transaction(id: "t")?.note, "legacy")
+        let pending = Set(try store.pendingSyncChanges().map { "\($0.entity.rawValue)/\($0.rowID)" })
+        XCTAssertEqual(pending, ["wallets/w", "categories/c", "transactions/t"])
+        let db = try rawDatabase(store)
+        XCTAssertEqual(try XCTUnwrap(try db.query("SELECT updated_at FROM wallets WHERE id = 'w'").first).double("updated_at"), stamp)
+        let reopened = try ExpenseStore(directory: directory, seedIfEmpty: false)
+        XCTAssertEqual(reopened.schemaVersion(), 3)
+        XCTAssertEqual(try reopened.pendingSyncChanges().count, 3)
+    }
+
+    func testRestoreHidesRowsMissingFromTheBackupAndBringsBackOnesInIt() throws {
+        let store = try makeStore()
+        let kept = try store.addTransaction(sample(amount: 10, note: "Kept", date: date(2025, 3, 5)))
+        let archive = try store.checkedArchive()
+        let extra = try store.addTransaction(sample(amount: 20, note: "Extra", date: date(2025, 3, 6)))
+        _ = try store.deleteTransaction(id: kept.id)
+        try store.replace(with: archive)
+        XCTAssertEqual(store.transactions(range: nil, walletID: nil, categoryID: nil, search: nil).map(\.note), ["Kept"])
+        XCTAssertNil(store.transaction(id: extra.id))
+        let db = try rawDatabase(store)
+        XCTAssertNotNil(try XCTUnwrap(try db.query("SELECT deleted_at FROM transactions WHERE id = ?", [.text(extra.id)]).first).optionalText("deleted_at"))
+        let pending = Set(try store.pendingSyncChanges().map(\.rowID))
+        XCTAssertTrue(pending.isSuperset(of: [kept.id, extra.id]))
+        XCTAssertEqual(store.wallets(includeArchived: true).count, 3)
+        XCTAssertEqual(store.categories().count, 8)
+    }
+
+    // MARK: Cloud rows
+
+    func testCloudTimeKeepsMicrosecondsAndReadsPostgresFormats() throws {
+        let seconds = 1_766_860_000.123456
+        let text = CloudTime.string(seconds)
+        XCTAssertTrue(text.hasSuffix(".123456Z"), text)
+        XCTAssertEqual(try XCTUnwrap(CloudTime.seconds(text)), seconds, accuracy: 0.000001)
+        XCTAssertEqual(try XCTUnwrap(CloudTime.seconds("2025-12-27T18:25:10.5+00:00")), 1_766_859_910.5, accuracy: 0.000001)
+        XCTAssertEqual(try XCTUnwrap(CloudTime.seconds("2025-12-27T18:25:10+00")), 1_766_859_910, accuracy: 0.000001)
+        XCTAssertEqual(try XCTUnwrap(CloudTime.seconds("2025-12-27T23:55:10+05:30")), 1_766_859_910, accuracy: 0.000001)
+        XCTAssertNil(CloudTime.seconds("yesterday"))
+        XCTAssertEqual(CloudTime.string(10.9999999), "1970-01-01T00:00:11.000000Z")
+    }
+
+    func testCloudRowsCarryHiddenRowsAndExactAmounts() throws {
+        let store = try makeStore()
+        let saved = try store.addTransaction(sample(amount: DecimalCoding.decode("1234.56")!, note: "Rent", date: date(2025, 3, 5)))
+        _ = try store.deleteTransaction(id: saved.id)
+        let rows = try store.cloudRows(for: [
+            SyncChange(entity: .transactions, rowID: saved.id, changedAt: 0),
+            SyncChange(entity: .wallets, rowID: SeedID.cash, changedAt: 0),
+            SyncChange(entity: .settings, rowID: "settings", changedAt: 1_700_000_000)
+        ])
+        let expense = try XCTUnwrap(rows[.transactions]?.first)
+        XCTAssertEqual(expense["amount"] as? String, "1234.56")
+        XCTAssertEqual(expense["note"] as? String, "Rent")
+        XCTAssertNotNil(expense["deleted_at"] as? String)
+        let cash = try XCTUnwrap(rows[.wallets]?.first)
+        XCTAssertEqual(cash["is_default"] as? Bool, true)
+        XCTAssertTrue(cash["budget_amount"] is NSNull)
+        XCTAssertTrue(cash["deleted_at"] is NSNull)
+        let settings = try XCTUnwrap(rows[.settings]?.first)
+        XCTAssertEqual(settings["currency_code"] as? String, "INR")
+        XCTAssertEqual(settings["updated_at"] as? String, CloudTime.string(1_700_000_000))
+        // Every row of a table has the same keys, as Supabase's bulk insert needs.
+        XCTAssertEqual(Set(expense.keys).count, 11)
+    }
+
+    func testCloudRowsApplyQuietlyAndKeepANewerLocalEdit() throws {
+        let store = try makeStore()
+        var mine = try store.addTransaction(sample(amount: 10, note: "Mine", date: date(2025, 3, 5)))
+        try store.clearSyncChanges(store.pendingSyncChanges())
+        let remoteNew = cloudExpense(id: "from-ipad", amount: "42.10", note: "Lunch", updated: date(2025, 3, 6).timeIntervalSince1970)
+        try store.applyCloudRows(.transactions, rows: [remoteNew])
+        XCTAssertEqual(store.transaction(id: "from-ipad")?.amount, DecimalCoding.decode("42.10"))
+        XCTAssertTrue(try store.pendingSyncChanges().isEmpty)
+
+        // A newer unsent edit here wins over an older copy from the cloud.
+        mine.note = "Edited here"
+        try store.updateTransaction(mine)
+        let older = cloudExpense(id: mine.id, amount: "10", note: "Old", updated: date(2025, 3, 1).timeIntervalSince1970)
+        try store.applyCloudRows(.transactions, rows: [older])
+        XCTAssertEqual(store.transaction(id: mine.id)?.note, "Edited here")
+        XCTAssertEqual(try store.pendingSyncChanges().map(\.rowID), [mine.id])
+
+        // A newer copy from the cloud replaces it, and the local change is dropped.
+        let newer = cloudExpense(id: mine.id, amount: "11", note: "From iPad", updated: Date().addingTimeInterval(60).timeIntervalSince1970)
+        try store.applyCloudRows(.transactions, rows: [newer])
+        XCTAssertEqual(store.transaction(id: mine.id)?.note, "From iPad")
+        XCTAssertTrue(try store.pendingSyncChanges().isEmpty)
+
+        // A delete from the cloud hides the expense.
+        var gone = newer
+        gone["deleted_at"] = CloudTime.string(Date().addingTimeInterval(61).timeIntervalSince1970)
+        gone["updated_at"] = gone["deleted_at"]
+        try store.applyCloudRows(.transactions, rows: [gone])
+        XCTAssertNil(store.transaction(id: mine.id))
+        XCTAssertTrue(try store.pendingSyncChanges().isEmpty)
+    }
+
+    func testCloudSettingsApplyButKeepTheLastWalletOnThisDevice() throws {
+        let store = try makeStore()
+        _ = try store.addTransaction(sample(amount: 5, wallet: SeedID.bank, date: date(2025, 3, 5)))
+        try store.clearSyncChanges(store.pendingSyncChanges())
+        try store.applyCloudRows(.settings, rows: [[
+            "currency_code": "USD", "monthly_budget": "900", "cycle_start_day": 15,
+            "budget_scope": "perWallet", "updated_at": CloudTime.string(Date().timeIntervalSince1970), "server_rev": 7
+        ]])
+        let settings = store.settings()
+        XCTAssertEqual(settings.currencyCode, "USD")
+        XCTAssertEqual(settings.monthlyBudget, 900)
+        XCTAssertEqual(settings.cycleStartDay, 15)
+        XCTAssertEqual(settings.budgetScope, .perWallet)
+        XCTAssertEqual(settings.lastWalletID, SeedID.bank)
+        XCTAssertTrue(try store.pendingSyncChanges().isEmpty)
+    }
+
+    func testTidyBringsBackAWalletAnExpenseStillUsesAndKeepsOneDefault() throws {
+        let store = try makeStore()
+        let travel = try store.addWallet(name: "Travel", emoji: "✈️", colorHex: "4C8DFF", budget: nil)
+        let entry = try store.addTransaction(sample(amount: 5, wallet: travel.id, date: date(2025, 3, 5)))
+        let hidden = cloudWallet(id: travel.id, name: "Travel", isDefault: true, deleted: Date().addingTimeInterval(30).timeIntervalSince1970)
+        try store.applyCloudRows(.wallets, rows: [hidden])
+        XCTAssertFalse(store.wallets(includeArchived: true).contains { $0.id == travel.id })
+        try store.tidyAfterCloudPull()
+        XCTAssertTrue(store.wallets(includeArchived: true).contains { $0.id == travel.id })
+        XCTAssertNotNil(store.transaction(id: entry.id))
+        XCTAssertEqual(store.wallets(includeArchived: false).filter(\.isDefault).count, 1)
+        XCTAssertTrue(try store.pendingSyncChanges().contains { $0.rowID == travel.id })
+    }
+
+    func testFirstSyncHelpers() throws {
+        let store = try makeStore()
+        XCTAssertTrue(try store.isBlankForCloud())
+        try store.clearAllSyncChanges()
+        try store.listEverythingForCloud(includeSettings: false)
+        XCTAssertEqual(try store.pendingSyncChanges().count, 11)
+        try store.listEverythingForCloud(includeSettings: true)
+        XCTAssertEqual(try store.pendingSyncChanges().count, 12)
+        _ = try store.addTransaction(sample(amount: 5, date: date(2025, 3, 5)))
+        XCTAssertFalse(try store.isBlankForCloud())
+
+        try store.setCloudCursor(.wallets, 41)
+        XCTAssertEqual(store.cloudCursor(.wallets), 41)
+        try store.resetCloudCursors()
+        XCTAssertEqual(store.cloudCursor(.wallets), 0)
+        XCTAssertEqual(ExpenseStore.highestRevision(in: [["server_rev": 3], ["server_rev": NSNumber(value: 9)]]), 9)
+
+        try store.hideRowsMissingFromCloud(.wallets, keeping: [SeedID.cash])
+        XCTAssertEqual(store.wallets(includeArchived: true).map(\.id), [SeedID.cash])
+    }
+
+    private func cloudExpense(id: String, amount: String, note: String, updated: Double) -> CloudRow {
+        [
+            "id": id, "wallet_id": SeedID.cash, "category_id": SeedID.food, "amount": amount,
+            "is_credit": false, "note": note,
+            "occurred_at": CloudTime.string(date(2025, 3, 5).timeIntervalSince1970),
+            "created_at": CloudTime.string(updated), "updated_at": CloudTime.string(updated),
+            "source": "app", "deleted_at": NSNull(), "server_rev": 1
+        ]
+    }
+
+    private func cloudWallet(id: String, name: String, isDefault: Bool, deleted: Double?) -> CloudRow {
+        let stamp = deleted ?? Date().timeIntervalSince1970
+        return [
+            "id": id, "name": name, "emoji": "✈️", "color_hex": "4C8DFF", "sort_order": 3,
+            "is_archived": false, "is_default": isDefault, "budget_amount": NSNull(),
+            "created_at": CloudTime.string(stamp), "updated_at": CloudTime.string(stamp),
+            "deleted_at": deleted.map { CloudTime.string($0) as Any } ?? NSNull(), "server_rev": 2
+        ]
+    }
+
+    func testChangeTimeNeverMovesBackwardsAndOldTriggersAreReplaced() throws {
+        let store = try makeStore()
+        let db = try rawDatabase(store)
+        let future = Date().addingTimeInterval(3600).timeIntervalSince1970
+        try db.execute("INSERT INTO meta (key, value) VALUES ('sync.applying', '1')")
+        try db.run("UPDATE categories SET updated_at = ? WHERE id = ?", [.double(future), .text(SeedID.food)])
+        try db.execute("DELETE FROM meta WHERE key = 'sync.applying'")
+        var food = try XCTUnwrap(store.categories().first { $0.id == SeedID.food })
+        food.name = "Meals"
+        try store.updateCategory(food)
+        let stamp = try XCTUnwrap(try db.query("SELECT updated_at FROM categories WHERE id = ?", [.text(SeedID.food)]).first).double("updated_at")
+        XCTAssertGreaterThan(stamp, future)
+
+        // A store whose triggers are from an earlier build gets the current ones on open.
+        try db.execute("UPDATE meta SET value = '1' WHERE key = 'sync.triggers'")
+        try db.execute("DROP TRIGGER sync_categories_update")
+        let reopened = try ExpenseStore(directory: store.directory)
+        XCTAssertEqual(try XCTUnwrap(try db.query("SELECT value FROM meta WHERE key = 'sync.triggers'").first).text("value"), ExpenseStore.syncTriggerVersion)
+        try reopened.clearSyncChanges(reopened.pendingSyncChanges())
+        food.name = "Food"
+        try reopened.updateCategory(food)
+        XCTAssertEqual(try reopened.pendingSyncChanges().map(\.rowID), [SeedID.food])
+    }
+
+    private func rawDatabase(_ store: ExpenseStore) throws -> SQLiteConnection {
+        try SQLiteConnection(path: store.directory.appendingPathComponent("tapbook.sqlite").path)
     }
 
     private func makeStore() throws -> ExpenseStore {

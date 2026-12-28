@@ -162,6 +162,9 @@ struct SettingsView: View {
                     }
                 }
                 .listRowBackground(Theme.card)
+                if CloudSync.shared.isConfigured {
+                    CloudSyncSection()
+                }
                 Section("Backup & export") {
                     Button("Export CSV") { shareExport() }
                     NavigationLink("Export a date range", value: SettingsRoute.export)
@@ -179,7 +182,9 @@ struct SettingsView: View {
                     Text(model.storage.mode.explanation)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                    Text("Expenses stay on this iPhone. Tapbook has no account and no subscription.")
+                    Text(CloudSync.shared.isConfigured
+                         ? "Expenses stay on this device unless you sign in to cloud sync, which copies them to your own Supabase account. No subscription."
+                         : "Expenses stay on this iPhone. Tapbook has no account and no subscription.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

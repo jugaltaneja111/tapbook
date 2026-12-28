@@ -32,7 +32,15 @@
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.finance</string>
 	<key>NSSiriUsageDescription</key>
-	<string>Tapbook logs expenses you ask Siri to record. They stay on this iPhone.</string>
+	<string>Tapbook logs expenses you ask Siri to record.</string>
+	<key>TapbookCloudURL</key>
+	<string>$(TAPBOOK_CLOUD_URL)</string>
+	<key>TapbookCloudKey</key>
+	<string>$(TAPBOOK_CLOUD_KEY)</string>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
