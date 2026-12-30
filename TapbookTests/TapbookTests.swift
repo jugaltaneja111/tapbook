@@ -1430,6 +1430,47 @@ final class TapbookTests: XCTestCase {
         XCTAssertEqual(store.categories().count, 8)
     }
 
+    // MARK: Cloud sign-in
+
+    func testSignInCodeReadsTypedAndPastedText() {
+        XCTAssertEqual(SignInCode.clean("12345678"), "12345678")
+        XCTAssertEqual(SignInCode.clean(" 1234 5678\n"), "12345678")
+        XCTAssertEqual(SignInCode.clean("Sent 28/12/2026. Your code: 12345678"), "12345678")
+        XCTAssertEqual(SignInCode.clean("123456789"), "12345678")
+        XCTAssertEqual(SignInCode.clean("12a"), "12")
+        XCTAssertEqual(SignInCode.clean("no code"), "")
+    }
+
+    func testUnknownEmailReadsAsNoAccount() {
+        XCTAssertEqual(SignInMessage.text(for: "otp_disabled"), SignInMessage.noAccount)
+        XCTAssertEqual(SignInMessage.text(for: "signup_disabled"), SignInMessage.noAccount)
+        XCTAssertEqual(SignInMessage.text(for: nil, message: "Signups not allowed for otp"), SignInMessage.noAccount)
+        XCTAssertEqual(SignInMessage.text(for: "otp_expired", message: "Signups not allowed for otp"), SignInMessage.text(for: "otp_expired"))
+        XCTAssertNil(SignInMessage.text(for: nil, message: "Something else"))
+        XCTAssertNotEqual(SignInMessage.text(for: "email_provider_disabled"), SignInMessage.noAccount)
+    }
+
+    func testSignInEmailCatchesSlips() {
+        XCTAssertTrue(SignInEmail.looksValid(" Name@Example.com "))
+        XCTAssertEqual(SignInEmail.clean(" Name@Example.com "), "name@example.com")
+        for slip in ["", "name", "name@", "@example.com", "name@example", "name@example.", "a b@example.com", "a@b@example.com"] {
+            XCTAssertFalse(SignInEmail.looksValid(slip), slip)
+        }
+    }
+
+    func testAnotherCodeCanBeSentAfterAMinute() {
+        let sent = Date(timeIntervalSince1970: 1_800_000_000)
+        let pending = PendingSignIn(email: "name@example.com", sentAt: sent)
+        XCTAssertEqual(pending.secondsUntilResend(at: sent), 60)
+        XCTAssertEqual(pending.secondsUntilResend(at: sent.addingTimeInterval(20)), 40)
+        XCTAssertEqual(pending.secondsUntilResend(at: sent.addingTimeInterval(90)), 0)
+    }
+
+    func testAutoFillsLeadingSpaceIsNotADigit() {
+        XCTAssertEqual(SignInCode.clean(" "), "")
+        XCTAssertEqual(SignInCode.clean(" 12345678"), "12345678")
+    }
+
     // MARK: Cloud rows
 
     func testCloudTimeKeepsMicrosecondsAndReadsPostgresFormats() throws {

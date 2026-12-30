@@ -33,6 +33,7 @@ struct SettingsView: View {
     @State private var editingBudget = false
     @State private var editingCycle = false
     @State private var reorderingCategories = false
+    @State private var settingUpCloud = false
 
     var body: some View {
         @Bindable var model = model
@@ -163,7 +164,7 @@ struct SettingsView: View {
                 }
                 .listRowBackground(Theme.card)
                 if CloudSync.shared.isConfigured {
-                    CloudSyncSection()
+                    CloudSyncSection(settingUp: $settingUpCloud)
                 }
                 Section("Backup & export") {
                     Button("Export CSV") { shareExport() }
@@ -228,6 +229,10 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $editingCycle) {
                 cycleSheet
+            }
+            // Here rather than on the row, which changes when sign-in finishes and would close it.
+            .sheet(isPresented: $settingUpCloud) {
+                CloudSignInView()
             }
             .alert(
                 "Delete \(deletingCategory?.name ?? "this category")?",
