@@ -1637,6 +1637,68 @@ final class TapbookTests: XCTestCase {
         XCTAssertEqual(try reopened.pendingSyncChanges().map(\.rowID), [SeedID.food])
     }
 
+    // MARK: Synced preferences
+
+    func testSyncedPreferencesCaptureApplyAndMerge() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let folder = scratch()
+        defaults.set("5000", forKey: "categoryLimit.INR.all.food")
+        defaults.set("", forKey: "categoryLimit.INR.all.bills")
+        defaults.set("dark", forKey: "tapbook.appearance")
+        let tea = TapTemplate(title: "Tea", categoryID: SeedID.food, walletID: SeedID.cash,
+                              amount: DecimalCoding.decode("12.50")!, code: "INR", credit: false, note: "")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try JSONEncoder().encode([tea]).write(to: folder.appendingPathComponent("TapTemplates.json"))
+
+        let local = try SyncedPreferences.capture(defaults: defaults, folder: folder)
+        XCTAssertEqual(local.categoryLimits, ["categoryLimit.INR.all.food": "5000"])
+        XCTAssertEqual(local.templates.map(\.title), ["Tea"])
+        let json = try local.canonicalJSON()
+        XCTAssertFalse(json.contains("appearance"))
+        XCTAssertEqual(try SyncedPreferences(json: json).canonicalJSON(), json)
+        XCTAssertEqual(try SyncedPreferences.canonical(Data(json.utf8)), json)
+
+        let bus = TapTemplate(title: "Bus", categoryID: SeedID.transport, walletID: SeedID.cash,
+                              amount: 20, code: "INR", credit: false, note: "")
+        let cloud = SyncedPreferences(categoryLimits: ["categoryLimit.INR.all.food": "6000",
+                                                       "categoryLimit.INR.all.fuel": "900"], templates: [bus])
+        let combined = local.merged(over: cloud)
+        XCTAssertEqual(combined.categoryLimits["categoryLimit.INR.all.food"], "6000")
+        XCTAssertEqual(combined.categoryLimits.count, 2)
+        XCTAssertEqual(combined.templates.map(\.title), ["Bus", "Tea"])
+
+        try cloud.apply(defaults: defaults, folder: folder)
+        XCTAssertEqual(defaults.string(forKey: "categoryLimit.INR.all.food"), "6000")
+        XCTAssertNil(defaults.string(forKey: "categoryLimit.INR.all.bills"))
+        XCTAssertEqual(defaults.string(forKey: "tapbook.appearance"), "dark")
+        XCTAssertEqual(try SyncedPreferences.capture(defaults: defaults, folder: folder).templates.map(\.title), ["Bus"])
+    }
+
+    func testPreferencesTravelWithTheSettingsRow() throws {
+        let store = try makeStore()
+        try store.clearSyncChanges(store.pendingSyncChanges())
+        let settingsChange = SyncChange(entity: .settings, rowID: "settings", changedAt: 1)
+        XCTAssertNil(try store.cloudRows(for: [settingsChange])[.settings]?.first?["preferences"])
+
+        let json = #"{"categoryLimits":{"categoryLimit.INR.all.food":"5000"},"templates":[]}"#
+        XCTAssertTrue(try store.notePreferences(json))
+        XCTAssertFalse(try store.notePreferences(json))
+        XCTAssertEqual(try store.pendingSyncChanges().map(\.entity), [.settings])
+        let sent = try XCTUnwrap(try store.cloudRows(for: [settingsChange])[.settings]?.first?["preferences"] as? [String: Any])
+        XCTAssertEqual((sent["categoryLimits"] as? [String: String])?["categoryLimit.INR.all.food"], "5000")
+
+        try store.clearSyncChanges(store.pendingSyncChanges())
+        try store.applyCloudRows(.settings, rows: [[
+            "currency_code": "INR", "monthly_budget": NSNull(), "cycle_start_day": 1, "budget_scope": "overall",
+            "preferences": ["templates": [Any](), "categoryLimits": ["categoryLimit.INR.all.food": "7000"]] as [String: Any],
+            "updated_at": CloudTime.string(Date().timeIntervalSince1970), "server_rev": 9
+        ]])
+        XCTAssertEqual(store.syncValue("preferences"), #"{"categoryLimits":{"categoryLimit.INR.all.food":"7000"},"templates":[]}"#)
+        XCTAssertTrue(try store.pendingSyncChanges().isEmpty)
+    }
+
     private func rawDatabase(_ store: ExpenseStore) throws -> SQLiteConnection {
         try SQLiteConnection(path: store.directory.appendingPathComponent("tapbook.sqlite").path)
     }

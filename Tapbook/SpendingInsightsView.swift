@@ -139,7 +139,11 @@ private struct CategoryLimitRow: View {
                     TextField("Monthly limit in " + code, text: $input).keyboardType(.decimalPad)
                     if !input.isEmpty && parsed == nil { Text("Enter a positive amount in " + code).foregroundStyle(Theme.destructive) }
                     if limit != nil {
-                        Button("Remove limit", role: .destructive) { saved = ""; editing = false }
+                        Button("Remove limit", role: .destructive) {
+                            saved = ""
+                            editing = false
+                            CloudSync.shared.preferencesMayHaveChanged()
+                        }
                     }
                 }
                 .navigationTitle(category.emoji + " " + category.name)
@@ -148,7 +152,11 @@ private struct CategoryLimitRow: View {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editing = false } }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Save") {
-                            if let parsed { saved = NSDecimalNumber(decimal: parsed).stringValue; editing = false }
+                            if let parsed {
+                                saved = NSDecimalNumber(decimal: parsed).stringValue
+                                editing = false
+                                CloudSync.shared.preferencesMayHaveChanged()
+                            }
                         }.disabled(parsed == nil)
                     }
                 }

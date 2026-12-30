@@ -138,6 +138,9 @@ struct LogView: View {
             refreshUsage()
             loadTemplates()
         }
+        .onReceive(NotificationCenter.default.publisher(for: SyncedPreferences.templatesChanged)) { _ in
+            loadTemplates()
+        }
         .onChange(of: order) { refreshUsage() }
         .onChange(of: recall) { refreshUsage() }
         .sheet(isPresented: $welcome) {
@@ -383,6 +386,7 @@ struct LogView: View {
             change(&updated)
             try JSONEncoder().encode(updated).write(to: templateFile(), options: [.atomic, .completeFileProtection])
             templates = updated
+            CloudSync.shared.preferencesMayHaveChanged()
         } catch { templateError = error.localizedDescription }
     }
 
