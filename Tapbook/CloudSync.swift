@@ -82,7 +82,7 @@ enum CloudError: Error, LocalizedError, Equatable {
             if status == 429, message.isEmpty { return "Too many requests. Wait a few minutes, then try again." }
             return message.isEmpty ? "The cloud answered with error \(status)." : message
         case .network:
-            return "Couldn't reach the cloud. Changes wait on this iPhone and sync later. If this lasts, check that the Supabase project isn't paused."
+            return "Couldn't reach the cloud. Changes wait on this device and sync later. If this lasts, check that the Supabase project isn't paused."
         case .unreadable: return "The cloud sent something TapBook couldn't read."
         }
     }

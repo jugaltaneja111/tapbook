@@ -440,7 +440,7 @@ struct LogView: View {
                 }
             }
         } header: { Text("Templates") }
-        footer: { Text("Enter an amount on Tap first and finish any calculation. Selecting a template fills today’s entry for review. Templates stay on this device and are excluded from TapBook exports.") }
+        footer: { Text("Enter an amount on Tap first and finish any calculation. Selecting a template fills today’s entry for review. Templates are saved in backups but not in CSV exports. With cloud sync on, they also go to your other devices.") }
     }
 
     private var favouritesSheet: some View {
@@ -482,7 +482,7 @@ struct LogView: View {
                 Button("Cancel", role: .cancel) {}
                 Button("Save") { createTemplate() }
             } message: {
-                Text("Stores this amount, wallet, category and note on this device. No expense will be logged.")
+                Text("Saves this amount, wallet, category and note as a template. No expense will be logged.")
             }
             .alert("Templates", isPresented: Binding(get: { templateError != nil }, set: { if !$0 { templateError = nil } })) {
                 Button("OK") {}

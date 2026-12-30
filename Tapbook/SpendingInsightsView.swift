@@ -48,7 +48,7 @@ struct MonthlyReview: View {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("Monthly limits · " + (walletID.flatMap { model.wallet(id: $0)?.name } ?? "All wallets"))
                         .font(.subheadline.bold())
-                    Text("Limits repeat each cycle for this wallet selection. They are separate from your overall budget and stored on this device.")
+                    Text("Limits repeat each cycle for this wallet selection. They are separate from your overall budget. With cloud sync on, they also go to your other devices.")
                         .font(.caption).foregroundStyle(.secondary)
                     ForEach(model.categories) { category in
                         CategoryLimitRow(category: category, spent: snapshot.categories.first { $0.categoryID == category.id }?.net ?? 0,

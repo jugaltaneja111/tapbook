@@ -1,6 +1,6 @@
 # Tapbook
 
-Tapbook is an iPhone and iPad expense tracker. You type an amount, pick a category, and save. It keeps more than one wallet, a monthly budget that can start on your salary day, and the history on the phone. There is no account, no ads, and no subscription.
+Tapbook is an iPhone and iPad expense tracker. You type an amount, pick a category, and save. It keeps more than one wallet, a monthly budget that can start on your salary day, and the history on the device. Cloud sync to your own Supabase project is optional: sign in with an emailed code and a reinstall or a second iPhone or iPad gets everything back. Without it there is no account. There are no ads and no subscription.
 
 The log screen is the home screen: a wallet pill, a large amount, category chips, a note, a credit toggle for refunds, and a keypad. History groups each day and can filter by today, this week, this budget cycle, or everything. Analytics shows the cycle, the budget left, a category breakdown, and a year of months.
 
