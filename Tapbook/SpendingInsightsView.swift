@@ -83,6 +83,51 @@ struct MonthlyReview: View {
     }
 }
 
+/// Settings › Category budgets: the same limits as Analytics › Category budgets, for all wallets
+/// or one wallet, with this cycle's spending against each.
+struct CategoryBudgetsView: View {
+    @Environment(AppModel.self) private var model
+    @State private var walletID: String?
+
+    var body: some View {
+        let _ = model.revision
+        let code = model.settings.currencyCode
+        let cycle = BudgetCycle.range(containing: Date(), startDay: model.settings.cycleStartDay, calendar: Calendars.expense())
+        let spent = Analytics.categories(transactions: model.transactions(in: cycle, walletID: walletID, categoryID: nil),
+                                         categoryOrder: model.categories)
+        List {
+            Section {
+                Picker("Wallet", selection: $walletID) {
+                    Text("All wallets").tag(String?.none)
+                    ForEach(model.activeWallets) { wallet in
+                        Text(wallet.emoji + " " + wallet.name).tag(Optional(wallet.id))
+                    }
+                }
+            } footer: {
+                Text("Each limit belongs to all wallets or to the one wallet chosen here. Analytics shows the same limits.")
+            }
+            .listRowBackground(Theme.card)
+            Section {
+                ForEach(model.categories) { category in
+                    CategoryLimitRow(category: category,
+                                     spent: spent.first { $0.categoryID == category.id }?.net ?? 0,
+                                     code: code, wallet: walletID)
+                        .id((walletID ?? "all") + "/" + category.id)
+                }
+            } header: {
+                Text("Monthly limits")
+            } footer: {
+                Text("Limits repeat each cycle and are separate from your overall budget. With cloud sync on, they also go to your other devices.")
+            }
+            .listRowBackground(Theme.card)
+        }
+        .scrollContentBackground(.hidden)
+        .background(Theme.background)
+        .navigationTitle("Category budgets")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 private struct CategoryLimitRow: View {
     let category: Category
     let spent: Decimal
