@@ -127,7 +127,9 @@ struct CloudClient {
 
     private static func message(in data: Data) -> String {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return "" }
-        if let code = object["error_code"] as? String, let text = SignInMessage.text(for: code) { return text }
+        let firstMessage = ["msg", "message", "error_description", "error"].lazy
+            .compactMap { object[$0] as? String }.first { !$0.isEmpty }
+        if let text = SignInMessage.text(for: object["error_code"] as? String, message: firstMessage) { return text }
         for key in ["msg", "message", "error_description", "error"] {
             if let text = object[key] as? String, !text.isEmpty { return text }
         }
@@ -137,7 +139,9 @@ struct CloudClient {
     // MARK: Auth
 
     func sendCode(to email: String) async throws {
-        _ = try await send("auth/v1/otp", method: "POST", body: ["email": email, "create_user": true])
+        // Only existing accounts get a code. A typed email that has no account is refused with no
+        // mail sent, instead of becoming a new account whose code bounces.
+        _ = try await send("auth/v1/otp", method: "POST", body: ["email": email, "create_user": false])
     }
 
     func verify(email: String, code: String) async throws -> CloudSession {

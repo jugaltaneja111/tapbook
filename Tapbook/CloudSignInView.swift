@@ -87,7 +87,7 @@ private struct EmailStep: View {
                 ProblemText(problem: cloud.problem)
             }
             PrimaryButton(title: "Email me a code", working: cloud.isWorking, enabled: ready, action: send)
-            Text("Expenses are copied to your own Supabase project.")
+            Text("Use the email of your TapBook account. Expenses are copied to your own Supabase project.")
                 .font(.footnote)
                 .foregroundStyle(Theme.secondary)
                 .multilineTextAlignment(.center)

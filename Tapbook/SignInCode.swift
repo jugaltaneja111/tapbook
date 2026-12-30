@@ -49,9 +49,23 @@ struct PendingSignIn: Equatable {
 }
 
 enum SignInMessage {
+    static let noAccount = "No TapBook account uses this email. Check it for a typo."
+
+    /// Plain words for an error Supabase Auth sent. Older servers send only a message, so the
+    /// "signups not allowed" text counts as no account too.
+    static func text(for code: String?, message: String?) -> String? {
+        if let code, let text = text(for: code) { return text }
+        if let message, message.lowercased().contains("signups not allowed") { return noAccount }
+        return nil
+    }
+
     /// Plain words for the Supabase Auth errors a person can meet while signing in.
     static func text(for code: String) -> String? {
         switch code {
+        // TapBook asks for a code only for an account that already exists, so an unknown email
+        // gets one of these (otp_disabled, or signup_disabled once sign-ups are off) and no mail.
+        case "otp_disabled", "signup_disabled", "user_not_found":
+            return noAccount
         case "otp_expired":
             return "That code didn't work. Check the digits, or send a new code. Opening a link in the email also uses the code up."
         case "over_email_send_rate_limit":
@@ -60,8 +74,8 @@ enum SignInMessage {
             return "Too many tries. Wait a few minutes, then try again."
         case "email_address_invalid", "validation_failed":
             return "That email address doesn't look right."
-        case "signup_disabled", "otp_disabled", "email_provider_disabled":
-            return "New sign-ins are turned off in the Supabase project."
+        case "email_provider_disabled":
+            return "Email sign-in is turned off in the Supabase project."
         default:
             return nil
         }

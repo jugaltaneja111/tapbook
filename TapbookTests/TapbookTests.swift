@@ -1441,6 +1441,15 @@ final class TapbookTests: XCTestCase {
         XCTAssertEqual(SignInCode.clean("no code"), "")
     }
 
+    func testUnknownEmailReadsAsNoAccount() {
+        XCTAssertEqual(SignInMessage.text(for: "otp_disabled"), SignInMessage.noAccount)
+        XCTAssertEqual(SignInMessage.text(for: "signup_disabled"), SignInMessage.noAccount)
+        XCTAssertEqual(SignInMessage.text(for: nil, message: "Signups not allowed for otp"), SignInMessage.noAccount)
+        XCTAssertEqual(SignInMessage.text(for: "otp_expired", message: "Signups not allowed for otp"), SignInMessage.text(for: "otp_expired"))
+        XCTAssertNil(SignInMessage.text(for: nil, message: "Something else"))
+        XCTAssertNotEqual(SignInMessage.text(for: "email_provider_disabled"), SignInMessage.noAccount)
+    }
+
     func testSignInEmailCatchesSlips() {
         XCTAssertTrue(SignInEmail.looksValid(" Name@Example.com "))
         XCTAssertEqual(SignInEmail.clean(" Name@Example.com "), "name@example.com")
