@@ -83,6 +83,12 @@ Export CSV from Settings for this cycle, last cycle, this year, all time, or a c
 
 If Tapbook opens on **Storage unavailable** after re-signing, try **Retry** first. If that doesn't help, choose a backup there. Anything Tapbook finds in the new location is kept as a separate copy, not deleted.
 
+## Cloud sync
+
+Settings → Cloud sync signs you in with a code sent to your email. Tapbook keeps its own copy on the device and works offline. Whenever it is online, it copies your expenses, wallets, categories, budgets, category limits and entry templates to your Supabase project, and another iPhone or iPad signed in with the same email gets them back. Appearance settings stay separate on each device.
+
+Only an email that already has an account can sign in, and the app cannot create new accounts. If the device you sign in on already has expenses, Tapbook asks whether to merge them with the cloud copy or use the cloud copy, and saves a backup to Files first either way. Category budgets are in Settings → Category budgets and in Analytics.
+
 ## Log from Shortcuts
 
 Open Tapbook once after installing. Choose **Tapbook → Log Expense** in Shortcuts. Leave Amount, Category, Wallet and Note empty. Tapbook asks for the amount, category, payment wallet when needed and a note, which you can leave blank for any category. Cancel stops the save. If the same expense arrives twice within a few seconds for the same date, the second one is not saved and Shortcuts says so. A fixed wallet overrides the prompt.
@@ -123,6 +129,8 @@ Settings → About shows whether the app and widget are sharing a folder, a keyc
 The Xcode project is generated from `project.yml` with [XcodeGen](https://github.com/yonaskolb/XcodeGen). It is not committed. The app target is iOS 17 and embeds a WidgetKit extension. Shared Swift lives in `Shared/Core`: SQLite, wallets, the salary-day calendar, analytics, CSV, the `.tapbook` archive, and the App Group / keychain discovery. The Mac unit-test bundle runs that code without a simulator.
 
 GitHub Actions (`.github/workflows/build-ipa.yml`) runs on a Mac for pushes to `main`, pull requests, and manual runs. It runs the tests, builds Release with `CODE_SIGNING_ALLOWED=NO`, strips the Shortcuts files that are pinned to `app.tapbook.ios`, ad-hoc signs the widget and the app with `Shared/Tapbook.entitlements`, checks the App Group, keychain, Siri entitlement, iOS 17, and the Log Expense intent, then zips `Payload/` into `Tapbook.ipa`. The ad-hoc signature is not an Apple Developer signature. It only keeps the entitlements visible so a signer that supports App Groups can register `group.app.tapbook.shared`. Sideloadly replaces the signature. A successful main build reads `MARKETING_VERSION` from `project.yml` and publishes a release tagged `v` plus that version, with the notes in `.github/release-notes.md`. If that release already exists, nothing new is published, so raise the version (and update the notes) to release. Earlier releases are kept.
+
+Cloud sync is on in a build only when the repository has the Actions secrets `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`; the build log says `Cloud sync: on` or `off`. Never use the secret or service role key. The database tables and row rules are in `supabase/migrations`. Supabase's Magic link and Confirm sign up email templates must include `{{ .Token }}`, or the email holds a link and no code.
 
 On a Mac:
 

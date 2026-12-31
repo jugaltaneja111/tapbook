@@ -2,11 +2,11 @@ Unsigned iPhone and iPad app. Sideloadly, Feather, ESign, or Flarestore signs it
 
 Download **Tapbook.ipa** from the assets below. Install steps are in the [README](https://github.com/jugaltaneja111/tapbook/blob/main/README.md).
 
-This release fixes storage recovery after re-signing.
+This release adds cloud sync to your own Supabase project.
 
-- If TapBook opens on "Storage unavailable" after you re-sign it, you can now always choose a backup there. Anything already stored in that place is kept as a separate copy, not deleted.
-- The old copy left on the device after TapBook moves your data into the shared App Group folder no longer blocks a later re-sign.
-- A first launch that stopped before the starter wallets were saved now opens normally.
-- A single failed read while TapBook is open shows a banner with Retry, instead of covering the whole app and closing what you were editing.
+- Settings → Cloud sync signs you in with a code sent to your email. Tapping the code the keyboard suggests fills it in. An email with no account gets an error and no mail is sent.
+- Tapbook keeps working offline and copies expenses, wallets, categories, budgets, category limits and entry templates to the cloud whenever it is online. A reinstall, a re-sign or a second iPhone or iPad gets everything back after sign-in.
+- If the device you sign in on already has expenses, you choose to merge them or use the cloud copy, and a backup is saved to Files first.
+- Category budgets now also have a row in Settings.
 
 Back up your expenses, wallets, categories, templates, favourites, category budgets and display settings from Settings → Backup & export. Save the file outside TapBook before changing certificates. Treat it as private. A local safety copy lets you undo the last restore.
