@@ -1293,7 +1293,7 @@ extension ExpenseStore {
         .wallets: "id,name,emoji,color_hex,sort_order,is_archived,is_default,budget_amount::text,created_at,updated_at,deleted_at,server_rev",
         .categories: "id,name,emoji,color_hex,sort_order,created_at,updated_at,deleted_at,server_rev",
         .transactions: "id,wallet_id,category_id,amount::text,is_credit,note,occurred_at,created_at,updated_at,source,deleted_at,server_rev",
-        .settings: "currency_code,monthly_budget::text,cycle_start_day,budget_scope,updated_at,server_rev"
+        .settings: "currency_code,monthly_budget::text,cycle_start_day,budget_scope,preferences,updated_at,server_rev"
     ]
 
     /// Pull order: lists before the expenses that use them.
@@ -1317,13 +1317,20 @@ extension ExpenseStore {
                 switch change.entity {
                 case .settings:
                     let settings = try settingsUnlocked()
-                    result[.settings] = [[
+                    var row: CloudRow = [
                         "currency_code": settings.currencyCode,
                         "monthly_budget": Self.nullable(settings.monthlyBudget.map(DecimalCoding.encode)),
                         "cycle_start_day": settings.cycleStartDay,
                         "budget_scope": settings.budgetScope.rawValue,
                         "updated_at": CloudTime.string(change.changedAt)
-                    ]]
+                    ]
+                    // Left out until this device has noted its preferences, so an empty copy never
+                    // replaces the account's limits and templates.
+                    if let text = try meta("sync.preferences"),
+                       let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) {
+                        row["preferences"] = object
+                    }
+                    result[.settings] = [row]
                 case .wallets:
                     guard let row = try db.query("SELECT * FROM wallets WHERE id = ?", [.text(change.rowID)]).first else { continue }
                     result[.wallets, default: []].append([
@@ -1482,6 +1489,10 @@ extension ExpenseStore {
         settings.cycleStartDay = Self.int(row["cycle_start_day"]).clamped(1, 31)
         settings.budgetScope = BudgetScope(rawValue: row["budget_scope"] as? String ?? "") ?? .overall
         try saveSettingsUnlocked(settings)
+        if let preferences = row["preferences"] as? [String: Any], !preferences.isEmpty,
+           let data = try? JSONSerialization.data(withJSONObject: preferences, options: [.sortedKeys, .withoutEscapingSlashes]) {
+            try setMeta("sync.preferences", String(decoding: data, as: UTF8.self))
+        }
         try db.execute("DELETE FROM sync_outbox WHERE entity = 'settings' AND row_id = 'settings'")
         return true
     }
@@ -1603,6 +1614,24 @@ extension ExpenseStore {
                         [.double(now)]
                     )
                 }
+            }
+        }
+    }
+
+    /// Notes this device's synced preferences (limits and templates, as canonical JSON). When they
+    /// differ from the last noted copy, settings are listed for the next push. Returns whether they did.
+    @discardableResult
+    func notePreferences(_ json: String) throws -> Bool {
+        try sync {
+            try inTransaction {
+                guard try meta("sync.preferences") != json else { return false }
+                try setMeta("sync.preferences", json)
+                try db.execute("DELETE FROM sync_outbox WHERE entity = 'settings'")
+                try db.run(
+                    "INSERT INTO sync_outbox (entity, row_id, changed_at) VALUES ('settings', 'settings', ?)",
+                    [.double(Date().timeIntervalSince1970)]
+                )
+                return true
             }
         }
     }

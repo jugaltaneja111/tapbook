@@ -107,3 +107,72 @@ struct BackupSelection {
         exportedAt = archive.exportedAt
     }
 }
+
+/// The personal settings that follow your account to every device: per-category spending limits
+/// and tap templates. Appearance, accent and other display choices stay on each device.
+struct SyncedPreferences: Codable {
+    var categoryLimits: [String: String]
+    var templates: [TapTemplate]
+
+    static let limitPrefix = "categoryLimit."
+    static let templatesChanged = Notification.Name("tapbook.templatesChanged")
+
+    static func capture(defaults: UserDefaults = .standard, folder: URL = PortablePreferences.folder) throws -> Self {
+        var limits: [String: String] = [:]
+        for (key, value) in defaults.dictionaryRepresentation() where key.hasPrefix(limitPrefix) {
+            if let text = value as? String, !text.isEmpty { limits[key] = text }
+        }
+        let url = folder.appendingPathComponent("TapTemplates.json")
+        let templates: [TapTemplate]
+        do { templates = try JSONDecoder().decode([TapTemplate].self, from: Data(contentsOf: url)) }
+        catch CocoaError.fileReadNoSuchFile { templates = [] }
+        return Self(categoryLimits: limits, templates: templates)
+    }
+
+    func apply(defaults: UserDefaults = .standard, folder: URL = PortablePreferences.folder) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("TapTemplates.json")
+        #if os(iOS)
+        try JSONEncoder().encode(templates).write(to: file, options: [.atomic, .completeFileProtection])
+        #else
+        try JSONEncoder().encode(templates).write(to: file, options: .atomic)
+        #endif
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(Self.limitPrefix) && categoryLimits[key] == nil {
+            defaults.removeObject(forKey: key)
+        }
+        for (key, value) in categoryLimits where key.hasPrefix(Self.limitPrefix) && defaults.string(forKey: key) != value {
+            defaults.set(value, forKey: key)
+        }
+        NotificationCenter.default.post(name: Self.templatesChanged, object: nil)
+    }
+
+    /// The other copy's limits and templates, plus anything only this one has.
+    func merged(over base: SyncedPreferences) -> SyncedPreferences {
+        var limits = categoryLimits
+        for (key, value) in base.categoryLimits { limits[key] = value }
+        var templates = base.templates
+        let known = Set(base.templates.map(\.id))
+        templates.append(contentsOf: self.templates.filter { !known.contains($0.id) })
+        return SyncedPreferences(categoryLimits: limits, templates: templates)
+    }
+
+    /// One fixed text for the same preferences, so two copies can be compared.
+    func canonicalJSON() throws -> String {
+        try Self.canonical(JSONEncoder().encode(self))
+    }
+
+    init(categoryLimits: [String: String], templates: [TapTemplate]) {
+        self.categoryLimits = categoryLimits
+        self.templates = templates
+    }
+
+    init(json: String) throws {
+        self = try JSONDecoder().decode(Self.self, from: Data(json.utf8))
+    }
+
+    static func canonical(_ data: Data) throws -> String {
+        let object = try JSONSerialization.jsonObject(with: data)
+        let sorted = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
+        return String(decoding: sorted, as: UTF8.self)
+    }
+}

@@ -9,6 +9,7 @@ extension UTType {
 
 private enum SettingsRoute: Hashable {
     case currency
+    case categoryBudgets
     case wallets
     case categories
     case export
@@ -59,6 +60,7 @@ struct SettingsView: View {
                         Text("All wallets").tag(BudgetScope.overall)
                         Text("Each wallet").tag(BudgetScope.perWallet)
                     }
+                    NavigationLink("Category budgets", value: SettingsRoute.categoryBudgets)
                 } header: {
                     Text("Budget")
                 } footer: {
@@ -211,6 +213,7 @@ struct SettingsView: View {
             .navigationDestination(for: SettingsRoute.self) { route in
                 switch route {
                 case .currency: CurrencyPickerView()
+                case .categoryBudgets: CategoryBudgetsView()
                 case .wallets: WalletListView()
                 case .categories: CategoryListView()
                 case .export: ExportView()

@@ -82,7 +82,7 @@ enum CloudError: Error, LocalizedError, Equatable {
             if status == 429, message.isEmpty { return "Too many requests. Wait a few minutes, then try again." }
             return message.isEmpty ? "The cloud answered with error \(status)." : message
         case .network:
-            return "Couldn't reach the cloud. Changes wait on this iPhone and sync later. If this lasts, check that the Supabase project isn't paused."
+            return "Couldn't reach the cloud. Changes wait on this device and sync later. If this lasts, check that the Supabase project isn't paused."
         case .unreadable: return "The cloud sent something TapBook couldn't read."
         }
     }
@@ -366,6 +366,7 @@ final class CloudSync {
                 try store.resetCloudCursors()
                 try store.setSyncValue("replacing", "1")
             }
+            try store.setSyncValue("prefsReady", nil)
             try store.setSyncValue("user", session.userID)
             phase = .ready
             await syncNow()
@@ -464,15 +465,24 @@ final class CloudSync {
                 try store.listEverythingForCloud(includeSettings: true)
                 try store.resetCloudCursors()
                 try store.setSyncValue("replacing", nil)
+                try store.setSyncValue("prefsReady", nil)
             case .deviceBlank:
                 try store.clearAllSyncChanges()
                 try store.resetCloudCursors()
                 try store.setSyncValue("replacing", "1")
+                try store.setSyncValue("prefsReady", nil)
             case .bothHaveData:
                 phase = .choosingFirstSync
                 return
             }
             try store.setSyncValue("user", session.userID)
+        }
+
+        // Limits and templates live outside the database, so note them before the push. A device
+        // that has not yet read the account's copy waits, so it can't replace it with its own.
+        let preferencesReady = store.syncValue("prefsReady") == "1"
+        if preferencesReady, let local = try? SyncedPreferences.capture().canonicalJSON() {
+            try store.notePreferences(local)
         }
 
         // Push: wallets and categories before the expenses that use them.
@@ -518,5 +528,32 @@ final class CloudSync {
         }
         if replacing { try store.setSyncValue("replacing", nil) }
         if pulledAny || replacing { try store.tidyAfterCloudPull() }
+        try reconcilePreferences(store, ready: preferencesReady)
+    }
+
+    /// After a pull: bring the account's limits and templates to this device. The first time, both
+    /// copies are combined, the account's winning where they overlap, and the result is sent back.
+    private func reconcilePreferences(_ store: ExpenseStore, ready: Bool) throws {
+        guard let local = try? SyncedPreferences.capture(), let localJSON = try? local.canonicalJSON() else { return }
+        let cloudJSON = store.syncValue("preferences")
+        let cloud = cloudJSON.flatMap { try? SyncedPreferences(json: $0) }
+        if !ready {
+            let combined = cloud.map { local.merged(over: $0) } ?? local
+            let combinedJSON = try combined.canonicalJSON()
+            if combinedJSON != localJSON { try combined.apply() }
+            if try store.notePreferences(combinedJSON) { again = true }
+            try store.setSyncValue("prefsReady", "1")
+        } else if let cloud, let cloudJSON, cloudJSON != localJSON {
+            try cloud.apply()
+        }
+    }
+
+    /// A limit or template changed on this device: sync soon if it differs from the noted copy.
+    func preferencesMayHaveChanged() {
+        guard session != nil, phase == .ready,
+              let store = try? StoreHub.openShared(), store.syncValue("prefsReady") == "1",
+              let local = try? SyncedPreferences.capture().canonicalJSON(),
+              local != store.syncValue("preferences") else { return }
+        syncSoon()
     }
 }
